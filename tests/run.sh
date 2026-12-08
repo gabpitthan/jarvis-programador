@@ -195,7 +195,7 @@ t_J15_git_status_do_projeto_so_mostra_versionaveis() {
   stub_cli claude; mkdir -p "$T/p"; tgit -C "$T/p" init -q
   run_j add "$T/p"; assert_rc 0 || return 1
   run_j add "$T/p" --copy; assert_rc 0 || return 1   # gera jarvis.anterior-* também? não deve aparecer
-  local got; got="$(tgit -C "$T/p" status --porcelain --untracked-files=all | sed 's/^?? //' | sort | tr '\n' ' ')"
+  local got; got="$(tgit -C "$T/p" status --porcelain --untracked-files=all | sed 's/^?? //' | LC_ALL=C sort | tr '\n' ' ')"
   [[ "$got" == ".engineering/.gitignore .engineering/jarvis.lock CLAUDE.md " ]] || fail_msg "git status: $got"
 }
 t_J16_argumentos_invalidos() {
@@ -251,7 +251,7 @@ t_G01_gera_a_partir_do_sha_com_manifest() {
   run_j new "$T/out1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
   local m="$T/out1/.template-manifest.json"; assert_file "$m" || return 1
   assert_grep "$m" "\"template_sha\": \"$sha\"" || return 1
-  local got; got="$(cd "$T/out1" && find . -path ./.git -prune -o -type f -print | sed 's#^\./##' | sort | tr '\n' ' ')"
+  local got; got="$(cd "$T/out1" && find . -path ./.git -prune -o -type f -print | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ')"
   [[ "$got" == ".env.example .template-manifest.json README.md src/app.js src/run.sh " ]] || fail_msg "arquivos: $got" || return 1
   local f h; for f in README.md src/app.js src/run.sh .env.example; do
     h="$(sha256sum "$T/out1/$f" | cut -d' ' -f1)"; assert_grep "$m" "\"path\": \"$f\", \"sha256\": \"$h\"" || return 1; done
