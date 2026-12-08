@@ -3,10 +3,11 @@ Você recebeu a tarefa de instalar/adaptar o ENGINEERING OS neste repositório.
 Não trate este pacote como template cego. Primeiro descubra o projeto real.
 
 ORDEM:
-DISCOVER → BASELINE → CAPABILITIES → READ JARVIS_CORE → READ INDEX → TARGETED SPEC RESEARCH → ARCHITECT → INSTALL → VALIDATE → EVAL → DOCUMENT.
+DISCOVER → BASELINE → CAPABILITIES → WRITE MISSION.md → READ JARVIS_BOOT → CORE/INDEX BY SECTION → TARGETED SPEC RESEARCH → ARCHITECT → INSTALL → VALIDATE → EVAL → DOCUMENT.
 
 Arquivos normativos:
-- JARVIS_CORE.md = regras críticas sempre carregadas.
+- JARVIS_BOOT.md = boot sempre carregado (state-first, precedência de segurança, roteador).
+- JARVIS_CORE.md = regras críticas, consultadas por seção.
 - ENGINEERING_OS_SPEC.md = autoridade normativa completa.
 - ENGINEERING_OS_INDEX.md = mapa para consulta seletiva.
 - modules/ = profundidade especializada.

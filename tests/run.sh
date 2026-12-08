@@ -88,7 +88,7 @@ t_J01_add_sem_cli_detectado() {
 t_J02_add_com_claude_e_codex() {
   stub_cli claude codex; mkdir -p "$T/p"; run_j add "$T/p"
   assert_rc 0 || return 1
-  local f; for f in CLAUDE.md AGENTS.md; do assert_grep "$T/p/$f" "<!-- JARVIS:BEGIN v=1 profile=producao" || return 1; assert_grep "$T/p/$f" "<!-- JARVIS:END -->" || return 1; done
+  local f; for f in CLAUDE.md AGENTS.md; do assert_grep "$T/p/$f" "<!-- JARVIS:BEGIN v=2 profile=producao" || return 1; assert_grep "$T/p/$f" "<!-- JARVIS:END -->" || return 1; done
   local gi="$T/p/.engineering/.gitignore"
   assert_grep "$gi" "state/" && assert_grep "$gi" "/jarvis" && assert_grep "$gi" "/jarvis.anterior-*" \
     && assert_grep "$T/p/.engineering/jarvis.lock" "profile=producao"

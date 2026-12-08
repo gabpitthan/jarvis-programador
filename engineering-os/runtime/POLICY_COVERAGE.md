@@ -8,7 +8,8 @@ AFFECTED_DOMAINS:
 RISK_LEVEL:
 
 ## CORE
-- [ ] JARVIS_CORE loaded
+- [ ] JARVIS_BOOT loaded
+- [ ] Core sections read (§ list):
 
 ## MODULES LOADED
 - [ ] list modules / N/A

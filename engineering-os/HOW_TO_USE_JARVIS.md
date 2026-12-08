@@ -33,8 +33,11 @@ O ENGINEERING OS é a política e a memória operacional.
 
 Arquivos principais:
 
+`JARVIS_BOOT.md`
+- boot sempre carregado: state-first, precedência de segurança (§81/§80/§159), roteador e mapa do Core.
+
 `JARVIS_CORE.md`
-- regras críticas sempre carregadas.
+- regras críticas, consultadas por seção conforme o roteador.
 
 `ENGINEERING_OS_INDEX.md`
 - mapa da constituição completa.
@@ -63,7 +66,7 @@ Forma recomendada:
 1. extraia o pacote dentro do repositório;
 2. mantenha a estrutura do JARVIS em um diretório estável, por exemplo `.engineering/jarvis/`;
 3. crie/adapte o arquivo de instrução que a CLI realmente lê;
-4. faça esse arquivo apontar para `JARVIS_CORE.md` e para o protocolo de boot;
+4. faça esse arquivo exigir o state-first (`MISSION.md`) e apontar para `JARVIS_BOOT.md`;
 5. execute o `BOOTSTRAP_PROMPT.txt` uma vez para o agente analisar o projeto e adaptar o sistema;
 6. revise alterações estruturais antes de colocá-las em produção.
 
@@ -77,7 +80,7 @@ O primeiro bootstrap deve fazer DISCOVER → BASELINE → CAPABILITIES → ARCHI
 A regra é: use o mecanismo nativo de instrução persistente da CLI como um bootloader curto.
 
 Ele não deve duplicar toda a constituição.
-Ele deve dizer ao agente para carregar o Core e seguir o ENGINEERING OS.
+Ele deve dizer ao agente para gravar o estado da missão primeiro, carregar `JARVIS_BOOT.md` e seguir o ENGINEERING OS.
 
 Exemplo conceitual de bootloader:
 
@@ -85,8 +88,8 @@ Exemplo conceitual de bootloader:
 # PROJECT AGENT BOOT
 
 Antes de executar qualquer tarefa neste repositório:
-1. leia `.engineering/jarvis/JARVIS_CORE.md`;
-2. execute o BOOT definido no Core;
+1. tarefa não trivial: grave primeiro `.engineering/state/instances/<id>/MISSION.md` (retomada: leia `.engineering/state/instances/*/MISSION.md` antes de tudo);
+2. leia `.engineering/jarvis/JARVIS_BOOT.md` e consulte o Core por seção, conforme o roteador;
 3. use `.engineering/jarvis/ENGINEERING_OS_INDEX.md` para consultar políticas;
 4. carregue módulos necessários;
 5. para T2+, faça Spec Lookup + Policy Coverage;

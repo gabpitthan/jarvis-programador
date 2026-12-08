@@ -3,8 +3,11 @@
 The router selects depth; the Core preserves invariants.
 
 Always load:
-- `JARVIS_CORE.md`
-- `ENGINEERING_OS_INDEX.md`
+- `JARVIS_BOOT.md` (safety precedence §81/§80/§159, state-first, task router, Core map)
+
+Read on demand, by section anchor (`# N.`):
+- `JARVIS_CORE.md` — sections named by the task router in `JARVIS_BOOT.md`
+- `ENGINEERING_OS_INDEX.md` — to locate Spec sections
 
 Then classify task and load relevant modules.
 

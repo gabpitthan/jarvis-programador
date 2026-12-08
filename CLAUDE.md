@@ -2,14 +2,16 @@
 
 Este repositório é a fonte canônica do ENGINEERING OS / JARVIS. Ele não é um projeto de aplicação: é a política de engenharia que governa todos os outros.
 
-Antes de qualquer tarefa:
+PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md` (gabarito `engineering-os/templates/MISSION.md`: pedido do usuário literal, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
+Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` e continue do próximo passo registrado, conferindo o estado real do repositório.
 
-1. leia `engineering-os/JARVIS_CORE.md` por completo e execute o BOOT definido nele;
-2. carregue `engineering-os/ENGINEERING_OS_INDEX.md`;
-3. classifique a task T0–T4 e selecione módulos por `engineering-os/runtime/MODULE_ROUTER.md`;
-4. para T2+, faça o lookup dirigido da Spec segundo `engineering-os/runtime/SPEC_LOOKUP_PROTOCOL.md` e preencha o Policy Coverage (gabarito `engineering-os/runtime/POLICY_COVERAGE.md`) no estado da instância antes de mudança material;
-5. decida SOLO / ASSISTED / SWARM; para multi-agente carregue `engineering-os/modules/orchestration.md` e registre o swarm (gabarito `engineering-os/runtime/SWARM_STATE.md`) no quadro compartilhado;
-6. verifique o resultado real antes de declarar DONE.
+Depois:
+
+1. leia `engineering-os/JARVIS_BOOT.md` (precedência de segurança, roteador por tipo de tarefa e mapa do Core);
+2. classifique a task T0–T4 e consulte `engineering-os/JARVIS_CORE.md`, `engineering-os/ENGINEERING_OS_INDEX.md` e os módulos **por seção**, conforme o roteador e `engineering-os/runtime/MODULE_ROUTER.md`;
+3. para T2+, faça o lookup dirigido da Spec segundo `engineering-os/runtime/SPEC_LOOKUP_PROTOCOL.md` e preencha o Policy Coverage (gabarito `engineering-os/runtime/POLICY_COVERAGE.md`) no estado da instância antes de mudança material;
+4. decida SOLO / ASSISTED / SWARM; para multi-agente carregue `engineering-os/modules/orchestration.md` e registre o swarm (gabarito `engineering-os/runtime/SWARM_STATE.md`) no quadro compartilhado;
+5. verifique o resultado real antes de declarar DONE.
 
 Mudanças neste repositório são mudanças no ENGINEERING OS: carregue também `engineering-os/modules/evals.md`.
 

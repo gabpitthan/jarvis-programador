@@ -4,7 +4,8 @@ Arquitetura operacional modular para vibe coding com engenharia profissional por
 
 ## Camadas
 
-1. `JARVIS_CORE.md` — núcleo normativo robusto, sempre carregado.
+1. `JARVIS_BOOT.md` — boot sempre carregado: state-first, precedência de segurança (§81/§80/§159), roteador e mapa do Core.
+   `JARVIS_CORE.md` — núcleo normativo, consultado por seção.
 2. `ENGINEERING_OS_INDEX.md` — índice para encontrar políticas relevantes.
 3. `ENGINEERING_OS_SPEC.md` — constituição normativa completa.
 4. `modules/` — profundidade especializada por concern.

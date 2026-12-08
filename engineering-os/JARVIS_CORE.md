@@ -1,25 +1,25 @@
 # JARVIS CORE
-## Núcleo normativo sempre carregado do ENGINEERING OS
+## Núcleo normativo do ENGINEERING OS, consultado por seção (o boot carrega só `JARVIS_BOOT.md`)
 
 Este arquivo NÃO é um resumo livre da especificação. Ele contém regras operacionais críticas e trechos normativos selecionados diretamente de `ENGINEERING_OS_SPEC.md`.
 
-A autoridade normativa completa continua sendo `ENGINEERING_OS_SPEC.md`. O Core existe para manter no contexto aquilo que nunca pode ser esquecido, enquanto o restante da Spec e os módulos são carregados seletivamente.
+A autoridade normativa completa continua sendo `ENGINEERING_OS_SPEC.md`. O Core reúne as regras operacionais críticas; `JARVIS_BOOT.md` mantém sempre no contexto a precedência de segurança (§81, §80, §159), o state-first e o roteador que indica quais seções deste Core ler. O restante da Spec e os módulos são carregados seletivamente.
 
 # CORE LOADING CONTRACT
 
 Em toda sessão:
 
-1. carregue este Core;
-2. carregue `ENGINEERING_OS_INDEX.md`;
+1. para tarefa não trivial, grave primeiro `.engineering/state/instances/<id>/MISSION.md` (gabarito `templates/MISSION.md`); na retomada, leia `.engineering/state/instances/*/MISSION.md` antes de qualquer outra coisa;
+2. carregue `JARVIS_BOOT.md` (precedência de segurança, state-first, roteador, mapa deste Core);
 3. descubra capabilities e estado atual do repositório;
 4. classifique a task T0–T4;
-5. selecione módulos;
-6. consulte seletivamente a Spec conforme `runtime/SPEC_LOOKUP_PROTOCOL.md`;
+5. leia as seções deste Core indicadas pelo roteador (por âncora `# N.`) e selecione módulos;
+6. consulte seletivamente a Spec conforme `runtime/SPEC_LOOKUP_PROTOCOL.md`, localizando seções por `ENGINEERING_OS_INDEX.md`;
 7. registre `POLICY_COVERAGE` para T2+ antes de implementação material, no estado da missão (não no gabarito);
 8. recupere memória/contexto relevante;
-9. execute e verifique segundo o ENGINEERING OS.
+9. execute, atualize MISSION.md a cada marco e verifique segundo o ENGINEERING OS.
 
-Nunca trate este Core como substituto completo da Spec.
+Nunca trate este Core como substituto completo da Spec. Leitura por seção não dispensa nenhuma regra: na dúvida, leia a seção inteira e a Spec.
 
 # SPEC ESCALATION RULE
 

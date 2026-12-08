@@ -8,9 +8,9 @@ Extraia o pacote no repositório, preferencialmente em um diretório estável co
 
 Faça o arquivo de instrução persistente da CLI apontar para:
 
-`JARVIS_CORE.md`
+`JARVIS_BOOT.md`
 
-Ele deve obrigar o agente a executar o BOOT e usar Index/Spec/Modules conforme necessário.
+Ele deve obrigar o agente a gravar o estado da missão primeiro (`MISSION.md`), executar o BOOT e usar Index/Spec/Modules conforme necessário.
 
 ## 3. Rode o bootstrap uma vez
 

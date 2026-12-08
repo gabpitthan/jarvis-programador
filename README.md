@@ -16,7 +16,8 @@ Você descreve o resultado. O agente descobre o caminho técnico, consulta a pol
 
 | Caminho | Papel |
 |---|---|
-| `engineering-os/JARVIS_CORE.md` | Núcleo normativo, sempre carregado (~50 KB) |
+| `engineering-os/JARVIS_BOOT.md` | Boot sempre carregado (~12 KB): state-first, precedência de segurança, roteador |
+| `engineering-os/JARVIS_CORE.md` | Núcleo normativo (~50 KB), consultado por seção |
 | `engineering-os/ENGINEERING_OS_INDEX.md` | Mapa para consulta seletiva da Spec |
 | `engineering-os/ENGINEERING_OS_SPEC.md` | Autoridade normativa completa (~213 KB) |
 | `engineering-os/modules/` | Profundidade por concern: segurança, database, frontend, orquestração, roteamento de modelo… |

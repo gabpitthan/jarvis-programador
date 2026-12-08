@@ -34,7 +34,7 @@ PROFILES_DIR="$JARVIS_HOME/profiles"
 DEFAULT_PROFILE="producao"
 REG_DIR="${JARVIS_WORKSPACE:-$HOME/.jarvis-workspace}"
 REG="$REG_DIR/projects"
-BOOT_VERSION=1
+BOOT_VERSION=2
 BEGIN_TAG="<!-- JARVIS:BEGIN"
 END_TAG="<!-- JARVIS:END -->"
 MAX_BACKUPS=3
@@ -142,13 +142,14 @@ Este repositório usa o ENGINEERING OS / JARVIS.
 **Perfil de política:** \`$2\`. **CLI executor:** \`$1\`.
 **Política:** \`.engineering/jarvis/\` (somente leitura; versão em \`.engineering/jarvis.lock\`).
 
-Antes de qualquer tarefa:
+PRIMEIRA ação de qualquer tarefa não trivial: grave \`.engineering/state/instances/<id>/MISSION.md\` (gabarito \`.engineering/jarvis/templates/MISSION.md\`: pedido do usuário literal, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
+Retomada ("continue"): leia primeiro \`.engineering/state/instances/*/MISSION.md\` e continue do próximo passo registrado, conferindo o estado real do repositório.
 
-1. leia \`.engineering/jarvis/JARVIS_CORE.md\` por completo e execute o BOOT;
-2. carregue \`.engineering/jarvis/ENGINEERING_OS_INDEX.md\` e selecione módulos por \`.engineering/jarvis/runtime/MODULE_ROUTER.md\`;
-3. para T2+, faça o lookup dirigido da Spec e preencha o Policy Coverage antes de mudança material;
-4. decida SOLO / ASSISTED / SWARM pela topologia da task e pelas capabilities reais;
-5. verifique o resultado real antes de declarar DONE.
+Depois:
+
+1. leia \`.engineering/jarvis/JARVIS_BOOT.md\` (curto: precedência de segurança, roteador por tipo de tarefa e mapa do Core);
+2. consulte \`JARVIS_CORE.md\`, o Index, a Spec e os módulos **por seção**, conforme o roteador; T2+ exige lookup da Spec e Policy Coverage antes de mudança material;
+3. verifique o resultado real antes de declarar DONE.
 
 \`runtime/\` e \`templates/\` são gabaritos read-only; estado vivo em \`.engineering/state/instances/<id>/\` (privado) e \`.engineering/state/board/\` (compartilhado).
 O \`<id>\` é único por processo/conta (ex.: \`$1-<pane-ou-pid>\`). Redescubra as capabilities no BOOT.
