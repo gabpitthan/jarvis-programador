@@ -441,7 +441,7 @@ t_S13_state_first_no_bootloader() {
 t_S14_template_mission() {
   local m="$T/j/engineering-os/templates/MISSION.md" h
   assert_file "$m" || return 1
-  for h in "PEDIDO DO USUÁRIO (literal)" "PLANO" "PRÓXIMO PASSO" "ARQUIVOS TOCADOS" "STATUS"; do
+  for h in "PEDIDO DO USUÁRIO (intenção, sem segredos)" "PLANO" "PRÓXIMO PASSO" "ARQUIVOS TOCADOS" "STATUS"; do
     assert_grep "$m" "$h" || return 1; done
 }
 t_S15_add_cria_diretorio_de_instancias() {
@@ -830,6 +830,37 @@ t_J36_missions_mais_de_uma_candidata_pergunta() {
   mission "$T/p" claude-b 'claude@p' ACTIVE 2026-12-08T11:00:00Z
   run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; [[ "$RC" -eq 2 ]] || fail_msg "esperava exit 2 (ambíguo), veio $RC: $(cat "$T/out")" || return 1
   [[ "$(grep -c '^RESUME' "$T/out")" -eq 2 ]] || fail_msg "as duas devem ser listadas"
+}
+
+# M1: MISSION.md nunca guarda segredo; state/ é git-ignorado
+t_S20_mission_lint_acusa_segredo() {
+  local m="$T/MISSION.md" tok="ghp_$(printf 'Z%.0s' {1..36})" sec
+  for sec in "Use o token $tok para publicar" "DATABASE_URL=postgres://app:Senh4Real9x@db.prod:5432/app" \
+             "API_KEY=9f8e7d6c5b4a39281706f5e4" "-----BEGIN OPENSSH PRIVATE KEY-----" "conecte em redis://:hunter2hunter2@cache:6379"; do
+    printf 'OWNER: claude@p\nSTATUS: ACTIVE\n\n## PEDIDO DO USUÁRIO (intenção, sem segredos)\n> %s\n' "$sec" > "$m"
+    python3 -I "$ROOT/tests/check_policy.py" mission-lint "$m" >"$T/out" 2>&1 && { fail_msg "lint não acusou: ${sec:0:30}"; return 1; }
+    if grep -qE 'Senh4Real9x|hunter2hunter2|9f8e7d6c5b4a|ZZZZZZZZZZ' "$T/out"; then fail_msg "lint imprimiu o segredo"; return 1; fi
+  done
+  printf 'OWNER: claude@p\nSTATUS: ACTIVE\n\n## PEDIDO DO USUÁRIO (intenção, sem segredos)\n> publicar com o token [REDACTED:github-token]; banco em ${DATABASE_URL}\nDATABASE_URL=postgres://app:CHANGE_ME@127.0.0.1/app\n' > "$m"
+  python3 -I "$ROOT/tests/check_policy.py" mission-lint "$m" >"$T/out" 2>&1 || fail_msg "sanitizado reprovado: $(cat "$T/out")"
+}
+t_S21_regra_de_redaction_antes_da_primeira_escrita() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  local b="$T/j/engineering-os/JARVIS_BOOT.md" t="$T/j/engineering-os/templates/MISSION.md" f
+  assert_grep "$b" "§346" && assert_grep "$b" "[REDACTED:" && assert_grep "$b" "nunca copie valores de .env" || return 1
+  assert_grep "$t" "PEDIDO DO USUÁRIO (intenção, sem segredos)" && assert_grep "$t" "[REDACTED:" && assert_nogrep "$t" "exatamente como veio" || return 1
+  for f in "$b" "$t" "$T/p/CLAUDE.md" "$T/j/CLAUDE.md"; do assert_nogrep "$f" "pedido do usuário literal" || return 1; done
+  for f in "$T/p/CLAUDE.md" "$T/j/CLAUDE.md"; do assert_grep "$f" "sem segredos" || return 1; done
+  # a regra vem antes da primeira escrita no bootloader gerado
+  local lr lw
+  lr="$(grep -n 'sem segredos' "$T/p/CLAUDE.md" | head -1 | cut -d: -f1)"; lw="$(grep -n 'PRIMEIRA ação' "$T/p/CLAUDE.md" | head -1 | cut -d: -f1)"
+  [[ -n "$lr" && "$lr" -le "$lw" ]] || fail_msg "redaction ($lr) não está na regra de primeira escrita ($lw)"
+}
+t_J37_state_git_ignorado_no_projeto() {
+  mkdir -p "$T/p"; tgit init -q "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  mkdir -p "$T/p/.engineering/state/instances/x"; printf 'x\n' > "$T/p/.engineering/state/instances/x/MISSION.md"
+  tgit -C "$T/p" check-ignore -q .engineering/state/instances/x/MISSION.md || fail_msg "MISSION.md não é git-ignorado" || return 1
+  tgit -C "$T/p" add -A; if tgit -C "$T/p" diff --cached --name-only | grep -q 'state/'; then fail_msg "state/ entrou no índice"; fi
 }
 
 # ---------------------------------------------------------------- runner
