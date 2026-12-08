@@ -15,8 +15,10 @@ CLAIM_REASON:
 
 PAUSED = parada de propósito (só o usuário/OWNER retoma). HANDOFF = liberada para outro executor. CANCELLED = não retomar.
 
-## PEDIDO DO USUÁRIO (literal)
-> <cole o pedido exatamente como veio>
+## PEDIDO DO USUÁRIO (intenção, sem segredos)
+> <o pedido com as palavras do usuário, MAS com cada segredo trocado por [REDACTED:<tipo>] ou pelo nome da variável (ex.: ${DATABASE_URL}); nunca copie valores de .env>
+
+Antes de gravar, confira: nenhum token (ghp_, github_pat_, sk_live/test, xox*, AKIA…), chave privada (-----BEGIN … PRIVATE KEY-----), URL com senha ou CHAVE/TOKEN/SECRET/PASSWORD=valor real. Spec §346. Linter: `tests/check_policy.py mission-lint <arquivo>` (no repositório do Jarvis).
 
 ## PLANO
 1. <passo curto>
