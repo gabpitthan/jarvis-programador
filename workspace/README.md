@@ -26,20 +26,39 @@ jarvis down <nome>                 # encerra a sessão do projeto
 jarvis profiles                    # lista os perfis de política
 jarvis profile new <nome> [--from <perfil>]   # cria um perfil que diverge sozinho
 jarvis clis                        # CLIs detectados no servidor
-jarvis new  <destino> --template <repo> --ref <sha>   # projeto novo a partir de um template
+jarvis new  <destino> --template <repo> --ref <sha> [--name <slug>] [--product-name <nome>]   # projeto novo a partir de um template
 ```
 
 ## Projeto novo a partir de um template
 
 ```bash
-jarvis new ~/meu-saas --template ~/saas-base-template --ref <sha>
-cd ~/meu-saas && <setup do template>     # gera segredos locais (o gerador não gera)
-jarvis add ~/meu-saas
+jarvis new ~/meu-saas --template ~/saas-base-template --ref <sha> --name meu-saas --product-name "Meu SaaS"
+cd ~/meu-saas && npm ci && npm run setup   # o gerador não executa nada do template nem gera segredos
 ```
 
+O `jarvis add` já roda integrado (o bootloader entra no 1º commit); use `--no-add`
+para pular e `--profile <p>` para escolher o perfil.
+
 O gerador exporta **somente** arquivos versionados no SHA, filtrados pela
-allow-list `template.manifest` da raiz do template. Aborta (sem criar nada) se:
-o template não tiver `template.manifest`; a árvore estiver suja e `--ref` não for
+allow-list do manifesto da raiz do template: `template.manifest.json` (preferido)
+ou `template.manifest` (legado, só allow-list). Sem manifesto no template, passe um
+com `--manifest <arquivo.json>` (fica registrado como `manifest_source: external`).
+
+`template.manifest.json` (schema 1) declara:
+- `include` / `large`: allow-list (como no legado);
+- `exclude`: nunca copiados (`.env`, `.local/`, `node_modules/`, `dist/`, `generated/`, `backups/`…;
+  `dir/` casa em qualquer profundidade); a deny-list embutida continua valendo e aborta;
+- `replacements`: troca do nome do produto **só** nos pontos declarados — `{file, literal, with, count}`,
+  substituição literal com contagem exata (`{{slug}}`, `{{name}}`); se o template divergir, aborta;
+- `secret_scan_exempt`: `{file, count, reason}` só para arquivos de teste com credenciais falsas,
+  com contagem exata; padrões fortes (chave privada, `ghp_`, `AKIA`…) nunca são isentos;
+- `post_generate`: `commands` e `user_steps`, só impressos e registrados, nunca executados.
+
+`--name` (slug: `a-z0-9-`, 2–40) e `--product-name` (letras, números, espaço, `.`, `-`; 2–40)
+são validados antes de qualquer escrita. `.npmrc` versionado só é exportado sem credencial.
+
+Aborta (sem criar nada) se:
+o template não tiver manifesto; a árvore estiver suja e `--ref` não for
 informado; houver caminho proibido versionado (`.env*` exceto `.env.example`,
 chaves, dumps, bancos, logs, `node_modules/`, `.engineering/state/`,
 `.engineering/jarvis/`, `CAPABILITY_MATRIX*.md`); o conteúdo tiver chave privada,

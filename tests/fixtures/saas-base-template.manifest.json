@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "description": "Manifesto do saas-base-template para `jarvis new`. Commitar na raiz do template como template.manifest.json.",
+  "product": {
+    "slug": {"default": "saas-base"},
+    "name": {"default": "Base SaaS"}
+  },
+  "include": [
+    ".gitignore", ".npmrc", ".nvmrc", ".env.example", "README.md", "package.json", "package-lock.json",
+    "apps/", "docs/", "scripts/", "product.config.ts"
+  ],
+  "exclude": [
+    ".env", ".local/", "node_modules/", "dist/", "generated/", "backup/", "backups/", "coverage/",
+    "test-results/", "playwright-report/", ".engineering/", "*.tsbuildinfo"
+  ],
+  "replacements": [
+    {"file": "package.json", "literal": "\"name\": \"saas-base\"", "with": "\"name\": \"{{slug}}\"", "count": 1},
+    {"file": "apps/api/package.json", "literal": "\"name\": \"@saas-base/api\"", "with": "\"name\": \"@{{slug}}/api\"", "count": 1},
+    {"file": "apps/web/package.json", "literal": "\"name\": \"@saas-base/web\"", "with": "\"name\": \"@{{slug}}/web\"", "count": 1},
+    {"file": "package-lock.json", "literal": "\"name\": \"saas-base\"", "with": "\"name\": \"{{slug}}\"", "count": 2},
+    {"file": "package-lock.json", "literal": "@saas-base/api", "with": "@{{slug}}/api", "count": 2},
+    {"file": "package-lock.json", "literal": "@saas-base/web", "with": "@{{slug}}/web", "count": 2},
+    {"file": "README.md", "literal": "# saas-base", "with": "# {{name}}", "count": 1},
+    {"file": "apps/api/src/branding/customization.ts", "literal": "productName: 'Base SaaS'", "with": "productName: '{{name}}'", "count": 1},
+    {"file": "apps/api/src/platform/mfa.controller.ts", "literal": "issuer?.productName || 'Base SaaS'", "with": "issuer?.productName || '{{name}}'", "count": 1},
+    {"file": "apps/api/src/config/env.ts", "literal": "default('Base SaaS <no-reply@localhost>')", "with": "default('{{name}} <no-reply@localhost>')", "count": 1},
+    {"file": "apps/api/prisma/migrations/20261208000200_seed/migration.sql", "literal": "\"productName\": \"Base SaaS\"", "with": "\"productName\": \"{{name}}\"", "count": 1},
+    {"file": "apps/api/test/integration/auth.int.spec.ts", "literal": "toBe('Base SaaS')", "with": "toBe('{{name}}')", "count": 1}
+  ],
+  "secret_scan_exempt": [
+    {"file": "apps/api/src/config/env.spec.ts", "count": 6, "reason": "senhas falsas de teste (x1, x2, x3, x, SEGREDO) em URLs de 127.0.0.1/db.example.com"}
+  ],
+  "post_generate": {
+    "commands": ["npm ci"],
+    "user_steps": ["npm run setup"]
+  }
+}

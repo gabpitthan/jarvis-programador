@@ -713,6 +713,7 @@ t_G23_manifest_json_gera_com_nome_do_produto() {
   assert_nofile "$o/dist" && assert_nofile "$o/.local" || return 1
   assert_file "$o/.npmrc" || return 1
   local m="$o/.template-manifest.json"
+  python3 -I -m json.tool "$m" >/dev/null 2>&1 || fail_msg ".template-manifest.json não é JSON válido" || return 1
   assert_grep "$m" '"product": {"slug": "meu-app", "name": "Meu App"}' && assert_grep "$m" '"manifest_source": "template"' \
     && assert_grep "$m" '"npm ci --ignore-scripts"' && assert_grep "$m" '"npm run setup"' || return 1
   local h; h="$(sha256sum "$o/package.json" | cut -d' ' -f1)"; assert_grep "$m" "\"path\": \"package.json\", \"sha256\": \"$h\"" || return 1
@@ -729,7 +730,7 @@ t_G24_placeholder_com_contagem_diferente_aborta() {
   assert_new_refused && assert_nofile "$T/o1" && assert_grep "$T/err" "README.md"
 }
 t_G25_nome_invalido_aborta() {
-  make_template_json "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")" n
+  make_template_json "$T/tpl"; local sha n; sha="$(tpl_sha "$T/tpl")"
   for n in "Meu-App" "a" "x;rm" "../x"; do
     run_j new "$T/o1" --template "$T/tpl" --ref "$sha" --name "$n" --product-name "Ok"
     assert_new_refused && assert_nofile "$T/o1" || return 1; done
@@ -756,6 +757,52 @@ t_G28_legado_recusa_nome_sem_placeholders_e_no_add() {
   run_j new "$T/o1" --template "$T/tpl" --ref "$sha" --name meu-app; assert_new_refused && assert_nofile "$T/o1" || return 1
   run_j new "$T/o2" --template "$T/tpl" --ref "$sha" --no-add; assert_rc 0 && assert_nofile "$T/o2/CLAUDE.md" || return 1
   run_j new "$T/o3" --template "$T/tpl" --ref "$sha"; assert_rc 0 && assert_file "$T/o3/CLAUDE.md"
+}
+# G29: interpolação JS inteira na senha da URL é código, não segredo; literal curto em código continua abortando
+t_G29_interpolacao_js_aceita_literal_curto_aborta() {
+  make_template_json "$T/tpl"
+  printf 'const u = `postgresql://${db}_${role}:${encodeURIComponent(env[`DB_PASSWORD_${r}`])}@${h}:5432/${db}`;\n' > "$T/tpl/apps/api/src/db.ts"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m interp
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  printf "const x = 'postgresql://app:x1@db.interno:5432/app';\n" > "$T/tpl/apps/api/src/db.ts"; tgit -C "$T/tpl" commit -qam curto
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add
+  assert_new_refused && assert_nofile "$T/o2"
+}
+# G30: credencial FALSA em arquivo de teste só passa com isenção declarada (arquivo de teste + contagem exata);
+# padrões fortes nunca são isentáveis
+t_G30_isencao_de_fixture_de_teste_com_contagem() {
+  make_template_json "$T/tpl"; mkdir -p "$T/tpl/apps/api/test"
+  printf "const A = 'postgresql://u_runtime:x1@127.0.0.1:5432/app';\nconst B = 'postgresql://u:SEGREDO@127.0.0.1/outro';\n" > "$T/tpl/apps/api/test/env.spec.ts"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m fx
+  local mf="$T/tpl/template.manifest.json"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused || return 1
+  python3 -I - "$mf" 2 apps/api/test/env.spec.ts <<'EOF' || return 1
+import json, sys
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture"}]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+EOF
+  tgit -C "$T/tpl" commit -qam ok2
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  grep -q '"secret_scan_exempt"' "$T/o2/.template-manifest.json" || fail_msg "isenção não registrada no manifest gerado" || return 1
+  # contagem diferente (template ganhou mais uma credencial) -> aborta
+  printf "const C = 'postgresql://u:outra@127.0.0.1/x';\n" >> "$T/tpl/apps/api/test/env.spec.ts"; tgit -C "$T/tpl" commit -qam mais
+  run_j new "$T/o3" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o3" || return 1
+  # isenção para arquivo que não é de teste -> manifesto recusado
+  python3 -I - "$mf" 1 apps/api/src/customization.ts <<'EOF' || return 1
+import json, sys
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "x"}]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+EOF
+  tgit -C "$T/tpl" checkout -q HEAD~1 -- apps/api/test/env.spec.ts; tgit -C "$T/tpl" commit -qam naoteste
+  run_j new "$T/o4" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o4" || return 1
+  # padrão forte num arquivo isento -> aborta mesmo assim
+  python3 -I - "$mf" 2 apps/api/test/env.spec.ts <<'EOF' || return 1
+import json, sys
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture"}]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+EOF
+  printf "const T = 'ghp_%s';\n" "$(printf 'a%.0s' {1..36})" >> "$T/tpl/apps/api/test/env.spec.ts"; tgit -C "$T/tpl" commit -qam forte
+  run_j new "$T/o5" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o5"
 }
 # R01: real e opcional — JARVIS_REAL_TEMPLATE=<repo do saas-base-template> [JARVIS_REAL_REF=<sha>] [JARVIS_REAL_MANIFEST=<json>]
 # gera o projeto, roda npm ci --ignore-scripts, prisma generate e o typecheck da API. Precisa de rede (registry npm).

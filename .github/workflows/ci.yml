@@ -1,0 +1,47 @@
+name: CI
+
+# J-A6: testes do Jarvis em runner self-hosted ISOLADO.
+# Só push e disparo manual: nunca pull_request_target nem código de fork.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: jarvis-tests
+    runs-on: [self-hosted, linux, x64, saas-base-isolated]
+    timeout-minutes: 20
+    if: github.repository == 'gabpitthan/jarvis-programador'
+    steps:
+      - name: Checkout do SHA exato (sem actions de terceiros, sem credenciais persistidas)
+        run: |
+          set -euo pipefail
+          rm -rf src && git init -q src && cd src
+          git -c http.extraheader="AUTHORIZATION: bearer ${{ github.token }}" fetch -q --depth=1 "https://github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Ferramentas
+        run: |
+          set -euo pipefail
+          for t in bash git python3 flock sha256sum tar; do command -v "$t" >/dev/null || { echo "falta $t"; exit 1; }; done
+          git --version; python3 --version
+      - name: Política (Index, paridade Core/Spec, boot)
+        working-directory: src
+        run: |
+          set -euo pipefail
+          python3 -I tests/check_policy.py index engineering-os
+          python3 -I tests/check_policy.py parity engineering-os
+          python3 -I tests/check_policy.py boot engineering-os
+      - name: tests/run.sh
+        working-directory: src
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash tests/run.sh

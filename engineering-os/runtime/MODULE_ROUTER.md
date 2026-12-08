@@ -31,7 +31,7 @@ T2+/multi-agent/long mission → `modules/orchestration.md`.
 External/version-sensitive knowledge → `modules/research.md`.
 Durable behavior/contracts/architecture → `modules/documentation.md`.
 ENGINEERING OS changes → `modules/evals.md`.
-New project from a template → generate with `jarvis new <dest> --template <repo> --ref <sha>` (never copy the template working tree), then `jarvis add`; load `modules/database.md` + `modules/security.md` for the target-database and tenant-isolation rules.
+New project from a template → generate with `jarvis new <dest> --template <repo> --ref <sha> --name <slug> --product-name <name>` (never copy the template working tree; `jarvis add` runs integrated; product name only via the placeholders declared in `template.manifest.json`); load `modules/database.md` + `modules/security.md` for the target-database and tenant-isolation rules.
 
 Load multiple modules when the task crosses concerns.
 Do not use module selection to bypass a relevant Core or Spec rule.

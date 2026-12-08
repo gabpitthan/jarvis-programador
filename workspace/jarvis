@@ -340,7 +340,7 @@ prune_backups() {  # mantém só os MAX_BACKUPS mais recentes de jarvis.anterior
 # missão versionado não pode viajar para outro projeto.
 DENY_BASENAMES=( '.env' '.env.*' '*.pem' '*.key' '*.p12' '*.pfx' '*.jks' '*.keystore'
   'id_rsa' 'id_rsa.*' 'id_dsa' 'id_dsa.*' 'id_ecdsa' 'id_ecdsa.*' 'id_ed25519' 'id_ed25519.*'
-  '.npmrc' '.pypirc' '.netrc' '.git-credentials' '*.sqlite' '*.sqlite3' '*.db' '*.dump'
+  '.pypirc' '.netrc' '.git-credentials' '*.sqlite' '*.sqlite3' '*.db' '*.dump'
   '*.sql.gz' '*.bak' '*.log' 'CAPABILITY_MATRIX*.md' )
 DENY_ALLOWED_BASENAMES=( '.env.example' )
 DENY_DIRS=( 'node_modules' '.git' 'dumps' 'backup' 'backups' 'coverage' 'graphify-out' )
@@ -389,43 +389,174 @@ allow_match() {  # caminho [padrões...] -> 0 se algum padrão o inclui (padrão
   return 1
 }
 json_str_ok() { [[ "$1" != *'"'* && "$1" != *'\'* && ! "$1" =~ [[:cntrl:]] ]]; }
-is_placeholder() { [[ "${1,,}" =~ $PLACEHOLDER_RE ]]; }
+# placeholder = valor inteiro na lista acima OU interpolação JS inteira (`${expr}`: é código, não literal)
+is_placeholder() { [[ "${1,,}" =~ $PLACEHOLDER_RE ]] || [[ "$1" == '${'*'}' ]]; }
 manifest_entry_ok() { [[ "$1" != /* && "/$1/" != */../* ]]; }
-# varredura de segredos em TODO arquivo exportado, inclusive binário (grep -a); só imprime nomes
-scan_secrets() {  # dir -> imprime arquivos com segredo
+# varredura de segredos em TODO arquivo exportado, inclusive binário (grep -a); só imprime nomes.
+# Saída: "S<TAB>arquivo" (padrão forte: nunca isentável) e "W<TAB>arquivo" por ocorrência heurística
+# (credencial em URL / atribuição CHAVE=valor), que um arquivo de TESTE pode isentar com contagem exata.
+scan_secrets() {  # dir
   local dir="$1" f m v
-  ( cd "$dir" && grep -ralE -e "$SECRET_RE" . 2>/dev/null || true )
+  ( cd "$dir" && grep -ralE -e "$SECRET_RE" . 2>/dev/null || true ) | sed 's/^/S\t/'
   ( cd "$dir" && grep -raoE --null -e "$URL_CRED_RE" . 2>/dev/null || true ) |
     while IFS= read -r -d '' f && IFS= read -r m; do
       v="${m#*://}"; v="${v#*:}"; v="${v%@}"
-      if ! is_placeholder "$v"; then printf '%s\n' "$f"; fi
+      if ! is_placeholder "$v"; then printf 'W\t%s\n' "$f"; fi
     done
   ( cd "$dir" && grep -raoE --null -e "$KEY_ASSIGN_RE" . 2>/dev/null || true ) |
     while IFS= read -r -d '' f && IFS= read -r m; do
       v="${m#*=}"; v="${v%%[[:space:]]#*}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
       v="${v%$'\r'}"; [[ "$v" == \"*\" || "$v" == \'*\' ]] && v="${v:1:${#v}-2}"
-      if [[ ${#v} -ge 8 ]] && ! is_placeholder "$v"; then printf '%s\n' "$f"; fi
+      if [[ ${#v} -ge 8 ]] && ! is_placeholder "$v"; then printf 'W\t%s\n' "$f"; fi
     done
   return 0
+}
+secret_hits() {  # dir -> arquivos reprovados, considerando EXEMPT_FILE/EXEMPT_COUNT
+  local k f i ok
+  declare -A weak=()
+  while IFS=$'\t' read -r k f; do
+    [[ -n "$f" ]] || continue
+    if [[ "$k" == S ]]; then printf '%s\n' "$f"; else weak["$f"]=$(( ${weak["$f"]:-0} + 1 )); fi
+  done < <(scan_secrets "$1")
+  for f in "${!weak[@]}"; do
+    ok=0
+    for i in "${!EXEMPT_FILE[@]}"; do
+      [[ "./${EXEMPT_FILE[$i]}" == "$f" && "${EXEMPT_COUNT[$i]}" -eq "${weak[$f]}" ]] && ok=1
+    done
+    [[ $ok -eq 1 ]] || printf '%s\n' "$f"
+  done
+  # isenção declarada sem ocorrência correspondente também reprova (manifesto desatualizado)
+  for i in "${!EXEMPT_FILE[@]}"; do
+    [[ -n "${weak["./${EXEMPT_FILE[$i]}"]:-}" ]] || printf '%s (isenção declarada sem ocorrência)\n' "${EXEMPT_FILE[$i]}"
+  done
 }
 sanitize_url() {  # remove credenciais de URLs
   printf '%s' "$1" | sed -E 's#^([a-z][a-z0-9+.-]*://)[^/@]*@#\1#'
 }
 
+# .npmrc versionado só passa sem credencial (token, senha, certificado, escopo de registry)
+NPMRC_CRED_RE='^[[:space:]]*(//|_auth|_authToken|_password|username|password|email|certfile|keyfile|cafile|cert|key)[[:space:]]*[=:]?'
+# template.manifest.json: schema validado e substituições LITERAIS com contagem exata, só em arquivos declarados
+MANIFEST_PY='
+import json, re, sys, os
+TOK = re.compile(r"\{\{[^}]*\}\}")
+def fail(m): print("erro (new): template.manifest.json: " + m, file=sys.stderr); sys.exit(1)
+def load(p):
+    try: d = json.load(open(p, encoding="utf-8"))
+    except Exception as e: fail("JSON inválido (%s)" % e.__class__.__name__)
+    if not isinstance(d, dict) or d.get("schema") != 1: fail("schema deve ser 1")
+    known = {"schema","product","include","exclude","large","replacements","post_generate","description","secret_scan_exempt"}
+    extra = set(d) - known
+    if extra: fail("chaves desconhecidas: %s" % sorted(extra))
+    def strlist(k):
+        v = d.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() and "\n" not in x and "\t" not in x for x in v): fail("%s deve ser lista de strings" % k)
+        return v
+    inc, exc, lg = strlist("include"), strlist("exclude"), strlist("large")
+    if not inc: fail("include vazio")
+    reps = d.get("replacements", [])
+    if not isinstance(reps, list): fail("replacements deve ser lista")
+    for i, r in enumerate(reps):
+        if not isinstance(r, dict) or set(r) != {"file","literal","with","count"}: fail("replacements[%d] precisa de file, literal, with, count" % i)
+        f, lit, w, c = r["file"], r["literal"], r["with"], r["count"]
+        if not (isinstance(f, str) and f and not f.startswith("/") and ".." not in f.split("/")): fail("replacements[%d].file inválido" % i)
+        if not (isinstance(lit, str) and lit and isinstance(w, str)): fail("replacements[%d] literal/with inválidos" % i)
+        if not (isinstance(c, int) and not isinstance(c, bool) and c >= 1): fail("replacements[%d].count deve ser inteiro >= 1" % i)
+        bad = [t for t in TOK.findall(w) if t not in ("{{slug}}", "{{name}}")]
+        if bad: fail("replacements[%d].with usa placeholder não declarado: %s" % (i, bad))
+    ex = d.get("secret_scan_exempt", [])
+    if not isinstance(ex, list): fail("secret_scan_exempt deve ser lista")
+    TESTF = re.compile(r"(^|/)(test|tests|__tests__)/|\.(spec|test)\.[A-Za-z0-9]+$")
+    for i, e in enumerate(ex):
+        if not isinstance(e, dict) or set(e) != {"file","count","reason"}: fail("secret_scan_exempt[%d] precisa de file, count, reason" % i)
+        f, c = e["file"], e["count"]
+        if not (isinstance(f, str) and f and not f.startswith("/") and ".." not in f.split("/") and "\t" not in f and "\n" not in f): fail("secret_scan_exempt[%d].file inválido" % i)
+        if not TESTF.search(f): fail("secret_scan_exempt[%d]: só arquivos de teste podem ser isentos (%s)" % (i, f))
+        if not (isinstance(c, int) and not isinstance(c, bool) and c >= 1): fail("secret_scan_exempt[%d].count deve ser inteiro >= 1" % i)
+        if not (isinstance(e["reason"], str) and e["reason"].strip()): fail("secret_scan_exempt[%d].reason vazio" % i)
+    pg = d.get("post_generate", {})
+    if not isinstance(pg, dict) or set(pg) - {"commands","user_steps"}: fail("post_generate inválido")
+    for k in ("commands","user_steps"):
+        v = pg.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) and x and "\n" not in x and "\t" not in x and "\"" not in x and "\\" not in x for x in v): fail("post_generate.%s inválido" % k)
+    return d, inc, exc, lg, reps, pg, ex
+def valid_name(n): return re.fullmatch(r"[^\W_][\w .\-]{0,38}[^\W_]", n) is not None and "  " not in n
+mode = sys.argv[1]
+if mode == "name-ok":
+    sys.exit(0 if valid_name(sys.argv[2]) else 1)
+d, inc, exc, lg, reps, pg, ex = load(sys.argv[2])
+if mode == "parse":
+    for k, v in (("include", inc), ("exclude", exc), ("large", lg)):
+        for x in v: print("%s\t%s" % (k, x))
+    for x in pg.get("commands", []): print("post\t" + x)
+    for x in pg.get("user_steps", []): print("user\t" + x)
+    for e in ex: print("exempt\t%s\t%d" % (e["file"], e["count"]))
+    sys.exit(0)
+if mode == "apply":
+    tree, slug, name = sys.argv[3], sys.argv[4], sys.argv[5]
+    root = os.path.realpath(tree); errs = []
+    for r in reps:
+        p = os.path.join(tree, r["file"])
+        if os.path.islink(p) or not os.path.isfile(p) or not os.path.realpath(p).startswith(root + os.sep):
+            errs.append("%s: arquivo declarado ausente do export (ou symlink)" % r["file"]); continue
+        t = open(p, encoding="utf-8").read()
+        n = t.count(r["literal"])
+        if n != r["count"]:
+            errs.append("%s: %r aparece %d vez(es), o manifesto declara %d" % (r["file"], r["literal"], n, r["count"])); continue
+        w = r["with"].replace("{{slug}}", slug).replace("{{name}}", name)
+        open(p, "w", encoding="utf-8").write(t.replace(r["literal"], w))
+    if errs:
+        print("erro (new): substituição recusada (template divergiu do manifesto):", file=sys.stderr)
+        for e in errs: print("  " + e, file=sys.stderr)
+        sys.exit(1)
+    print(len(reps)); sys.exit(0)
+fail("modo desconhecido")
+'
+manifest_py() { python3 -I -c "$MANIFEST_PY" "$@"; }
+exclude_match() {  # caminho -> 0 se uma exclusão do manifesto o cobre ("dir/" = componente em qualquer profundidade)
+  local p="$1" pat d b="${1##*/}"
+  [[ ${#EXCL[@]} -gt 0 ]] || return 1
+  IFS='/' read -r -a parts <<< "$p"
+  for pat in "${EXCL[@]}"; do
+    if [[ "$pat" == */ ]]; then
+      pat="${pat%/}"
+      if [[ "$pat" == */* ]]; then [[ "$p" == "$pat"/* ]] && return 0
+      else for d in "${parts[@]:0:${#parts[@]}-1}"; do [[ "$d" == "$pat" ]] && return 0; done; fi
+    else
+      # shellcheck disable=SC2053
+      [[ "$b" == $pat || "$p" == $pat ]] && return 0
+    fi
+  done
+  return 1
+}
+
 cmd_new() {
   need git awk sed sort sha256sum mktemp readlink grep find
-  local dest="" tpl="" ref=""
+  local dest="" tpl="" ref="" slug="" pname="" ext_manifest="" do_add=1 add_profile=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --name) [[ $# -ge 2 ]] || die_new "--name requer um slug"; slug="$2"; shift 2;;
+      --name=*) slug="${1#*=}"; shift;;
+      --product-name) [[ $# -ge 2 ]] || die_new "--product-name requer um nome"; pname="$2"; shift 2;;
+      --product-name=*) pname="${1#*=}"; shift;;
+      --manifest) [[ $# -ge 2 ]] || die_new "--manifest requer um arquivo"; ext_manifest="$2"; shift 2;;
+      --manifest=*) ext_manifest="${1#*=}"; shift;;
+      --profile) [[ $# -ge 2 ]] || die_new "--profile requer um nome"; add_profile="$2"; shift 2;;
+      --profile=*) add_profile="${1#*=}"; shift;;
+      --no-add) do_add=0; shift;;
       --template) [[ $# -ge 2 ]] || die_new "--template requer caminho ou URL"; tpl="$2"; shift 2;;
       --template=*) tpl="${1#*=}"; shift;;
       --ref) [[ $# -ge 2 ]] || die_new "--ref requer um SHA"; ref="$2"; shift 2;;
       --ref=*) ref="${1#*=}"; shift;;
-      -*) die_new "opção desconhecida: $1 (jarvis new <destino> --template <caminho|url> [--ref <sha>])";;
+      -*) die_new "opção desconhecida: $1 (jarvis new <destino> --template <caminho|url> [--ref <sha>] [--name <slug>] [--product-name <nome>] [--manifest <json>] [--profile <p>] [--no-add])";;
       *) [[ -z "$dest" ]] || die_new "argumento extra: $1"; dest="$1"; shift;;
     esac
   done
-  [[ -n "$dest" && -n "$tpl" ]] || die_new "uso: jarvis new <destino> --template <caminho|url> [--ref <sha>]"
+  [[ -n "$dest" && -n "$tpl" ]] || die_new "uso: jarvis new <destino> --template <caminho|url> [--ref <sha>] [--name <slug>] [--product-name <nome>] [--manifest <json>] [--no-add]"
+  if [[ -n "$ext_manifest" ]]; then
+    [[ -f "$ext_manifest" && ! -L "$ext_manifest" ]] || die_new "--manifest não é um arquivo regular: $ext_manifest"
+    ext_manifest="$(cd -- "$(dirname "$ext_manifest")" && pwd -P)/$(basename "$ext_manifest")"
+  fi
   valid_path "$dest" || die_new "destino com '|' ou quebra de linha não é suportado"
 
   # --- destino ---
@@ -477,12 +608,36 @@ cmd_new() {
   sha="$(sgit -C "$src" rev-parse --verify --quiet --end-of-options "$ref^{commit}" 2>/dev/null)" || die_new "ref inválida ou não é commit: $ref"
   [[ "$sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die_new "ref não resolveu para um SHA: $ref"
 
-  # --- allow-list do template ---
-  local manifest_txt
-  manifest_txt="$(sgit -C "$src" cat-file blob "$sha:template.manifest" 2>/dev/null)" || die_new "template.manifest ausente na raiz do template em $sha"
-  ALLOW=(); LARGE=()
+  # --- allow-list do template: template.manifest.json (ou --manifest) > template.manifest (legado) ---
+  local manifest_txt mkind="" msource="" mjson="$stage/manifest.json"
+  ALLOW=(); LARGE=(); EXCL=(); POST=(); USTEPS=(); EXEMPT_FILE=(); EXEMPT_COUNT=()
   local line
-  while IFS= read -r line; do
+  if [[ -n "$ext_manifest" ]]; then
+    cp -- "$ext_manifest" "$mjson" || die_new "falha ao ler $ext_manifest"; mkind=json; msource=external
+  elif sgit -C "$src" cat-file blob "$sha:template.manifest.json" > "$mjson" 2>/dev/null; then
+    mkind=json; msource=template
+  fi
+  if [[ "$mkind" == json ]]; then
+    have python3 || die_new "template.manifest.json exige python3"
+    local parsed k v c; parsed="$(manifest_py parse "$mjson")" || exit 1
+    while IFS=$'\t' read -r k v c; do
+      case "$k" in
+        include|large|exclude) manifest_entry_ok "$v" || die_new "template.manifest.json: entrada inválida '$v'"
+          case "$k" in include) ALLOW+=("$v");; large) LARGE+=("$v");; exclude) EXCL+=("$v");; esac;;
+        post) POST+=("$v");; user) USTEPS+=("$v");;
+        exempt) json_str_ok "$v" || die_new "secret_scan_exempt: caminho não suportado"; EXEMPT_FILE+=("$v"); EXEMPT_COUNT+=("$c");;
+      esac
+    done <<< "$parsed"
+    [[ -n "$slug" ]] || slug="$base"
+    [[ "$slug" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || die_new "slug inválido: '$slug' (use --name com 2–40 caracteres: a-z, 0-9 e '-')"
+    [[ -n "$pname" ]] || pname="$slug"
+    manifest_py name-ok "$pname" "$mjson" || die_new "nome do produto inválido: use 2–40 letras, números, espaço, '.', '-' (sem aspas, barras ou símbolos)"
+  else
+    [[ -z "$slug" && -z "$pname" ]] || die_new "--name/--product-name exigem template.manifest.json com placeholders declarados"
+    manifest_txt="$(sgit -C "$src" cat-file blob "$sha:template.manifest" 2>/dev/null)" || die_new "template.manifest(.json) ausente na raiz do template em $sha"
+    msource=template
+  fi
+  [[ "$mkind" == json ]] || while IFS= read -r line; do
     line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
     [[ -z "$line" ]] && continue
     if [[ "$line" == large:* ]]; then
@@ -492,16 +647,17 @@ cmd_new() {
     fi
     manifest_entry_ok "$line" || die_new "template.manifest: entrada inválida '$line'"
     ALLOW+=("$line")
-  done <<< "$manifest_txt"
+  done <<< "${manifest_txt:-}"
   [[ ${#ALLOW[@]} -gt 0 ]] || die_new "template.manifest vazio"
 
   # --- inventário do SHA: deny-list sobre TODOS os caminhos versionados ---
   local tree="$stage/tree"; mkdir -p "$tree"
-  local mode type obj path reason denied=() exported=() toolarge=() skipped=0 size
+  local mode type obj path reason denied=() exported=() toolarge=() skipped=0 excluded=0 size
   while IFS= read -r -d '' line; do
     mode="${line%% *}"; line="${line#* }"; type="${line%% *}"; line="${line#* }"
     obj="${line%%$'\t'*}"; path="${line#*$'\t'}"
     if reason="$(deny_match "$path")"; then denied+=("$path: $reason"); continue; fi
+    if exclude_match "$path"; then excluded=$((excluded+1)); continue; fi
     json_str_ok "$path" || die_new "caminho com caractere não suportado: $(printf '%q' "$path")"
     case "$type" in
       blob) ;;
@@ -544,9 +700,19 @@ cmd_new() {
     esac
   done
 
+  # --- .npmrc só sem credencial ---
+  local np
+  while IFS= read -r -d '' np; do
+    if grep -qiE -e "$NPMRC_CRED_RE" "$np"; then die_new "${np#"$tree"/}: .npmrc com credencial/registry autenticado não é exportado (remova do template)"; fi
+  done < <(find "$tree" -type f -name .npmrc -print0)
+
+  # --- nome do produto: só os placeholders declarados, com contagem exata ---
+  local nrep=0
+  if [[ "$mkind" == json ]]; then nrep="$(manifest_py apply "$mjson" "$tree" "$slug" "$pname")" || exit 1; fi
+
   # --- varredura de conteúdo por segredos (não imprime o conteúdo) ---
   local hits
-  hits="$(scan_secrets "$tree" | LC_ALL=C sort -u)"
+  hits="$(secret_hits "$tree" | LC_ALL=C sort -u)"
   [[ -z "$hits" ]] || die_new "possível segredo no conteúdo exportado (arquivos; conteúdo não é impresso):"$'\n'"$hits"
 
   # --- MANIFEST determinístico ---
@@ -564,7 +730,21 @@ cmd_new() {
     printf '  "source_dirty": %s,\n' "$dirty"
     printf '  "generator": {"name": "jarvis new", "jarvis_commit": "%s"},\n' "$(jarvis_commit)"
     printf '  "generated_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '  "manifest_source": "%s",\n' "$msource"
     printf '  "excluded_not_in_allowlist": %s,\n' "$skipped"
+    if [[ "$mkind" == json ]]; then
+      printf '  "excluded_by_manifest": %s,\n' "$excluded"
+      printf '  "product": {"slug": "%s", "name": "%s"},\n' "$slug" "$pname"
+      printf '  "replacements_applied": %s,\n' "$nrep"
+      printf '  "secret_scan_exempt": ['; local j
+      for j in "${!EXEMPT_FILE[@]}"; do [[ $j -eq 0 ]] || printf ', '; printf '{"file": "%s", "count": %s}' "${EXEMPT_FILE[$j]}" "${EXEMPT_COUNT[$j]}"; done
+      printf '],\n'
+      printf '  "post_generate": {"commands": ['; local i
+      for i in "${!POST[@]}"; do [[ $i -eq 0 ]] || printf ', '; printf '"%s"' "${POST[$i]}"; done
+      printf '], "user_steps": ['
+      for i in "${!USTEPS[@]}"; do [[ $i -eq 0 ]] || printf ', '; printf '"%s"' "${USTEPS[$i]}"; done
+      printf ']},\n'
+    fi
     printf '  "files": [\n'
     while IFS= read -r e; do
       mode="${e%% *}"; path="${e#* }"
@@ -594,7 +774,20 @@ Template-SHA: $sha" || die_new "commit inicial falhou"
   mv -T "$tree" "$dest" || die_new "falha ao mover para $dest"
   rm -rf -- "$stage"; CLEANUP_DIR=""
   echo "projeto criado em $dest a partir de $repo_label @ $sha (${#exported[@]} arquivos; manifest: .template-manifest.json)"
-  echo "próximo passo: rode o setup do template (gera segredos locais) e depois: jarvis add $dest"
+  if [[ $do_add -eq 1 ]]; then
+    local addargs=(add "$dest"); [[ -n "$slug" ]] && addargs+=(--name "$slug"); [[ -n "$add_profile" ]] && addargs+=(--profile "$add_profile")
+    bash "$SELF" "${addargs[@]}" || die_new "projeto criado em $dest, mas o jarvis add falhou; corrija e rode: jarvis add $dest"
+    git -C "$dest" add -A && git -C "$dest" -c user.name="$gname" -c user.email="$gmail" -c core.hooksPath=/dev/null \
+      -c commit.gpgsign=false commit -q --amend --no-edit || die_new "falha ao incluir o bootloader do Jarvis no commit inicial"
+  fi
+  if [[ ${#POST[@]} -gt 0 || ${#USTEPS[@]} -gt 0 ]]; then
+    echo "próximos passos (o jarvis new não executa nada do template):"
+    local c; for c in "${POST[@]}"; do echo "  $c"; done
+    for c in "${USTEPS[@]}"; do echo "  $c   # passo do usuário: gera segredos locais"; done
+  else
+    echo "próximo passo: rode o setup do template (gera segredos locais)"
+  fi
+  [[ $do_add -eq 1 ]] || echo "e depois: jarvis add $dest"
 }
 
 # ---- profiles: listar e criar ----------------------------------------------
