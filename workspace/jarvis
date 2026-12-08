@@ -36,6 +36,7 @@ BEGIN_TAG="<!-- JARVIS:BEGIN"
 END_TAG="<!-- JARVIS:END -->"
 MAX_BACKUPS=3
 CLEANUP_DIR=""
+CLEANUP_DIR2=""
 
 # CLI -> (arquivo de bootloader, comando para iniciar)
 cli_boot_file() { case "$1" in claude) echo CLAUDE.md;; codex) echo AGENTS.md;; gemini|agy) echo GEMINI.md;; *) echo "";; esac; }
@@ -43,6 +44,18 @@ cli_command()   { case "$1" in claude) echo claude;;   codex) echo codex;;    ge
 KNOWN_CLIS=(claude codex gemini agy)
 
 die() { echo "erro: $*" >&2; exit 1; }
+# limpeza de diretórios de trabalho também em INT/TERM/HUP (o trap EXIT roda depois do exit)
+arm_cleanup() { trap 'rm -rf -- ${CLEANUP_DIR:+"$CLEANUP_DIR"} ${CLEANUP_DIR2:+"$CLEANUP_DIR2"}' EXIT; trap 'exit 130' INT TERM HUP; }
+# remove diretórios de trabalho órfãos (<prefixo>.<pid>.*) cujo processo já morreu
+prune_orphans() {  # dir prefixo
+  local d pid
+  for d in "$1/$2".*; do
+    [[ -d "$d" && ! -L "$d" ]] || continue
+    pid="${d#"$1/$2".}"; pid="${pid%%.*}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    kill -0 "$pid" 2>/dev/null || rm -rf -- "$d"
+  done
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 need() { local c; for c in "$@"; do have "$c" || die "dependência ausente: $c"; done; }
 
@@ -88,15 +101,18 @@ reg_field() {  # $1=coluna-chave(1|2) $2=valor $3=coluna-saída
 reg_path()    { reg_field 1 "$1" 2; }
 reg_profile() { reg_field 1 "$1" 3; }
 reg_name_of() { reg_field 2 "$1" 1; }
-reg_put() {  # nome caminho perfil — substitui entradas com o mesmo nome OU caminho
-  mkdir -p "$REG_DIR"; touch "$REG"
+reg_lock() {  # lock exclusivo do registro até o fim do processo (fd 9); obrigatório para escrever
+  mkdir -p "$REG_DIR"
+  exec 9>"$REG_DIR/.lock"
+  flock -x -w 60 9 || die "registro ocupado por outro jarvis há 60s: $REG_DIR/.lock"
+  rm -f -- "$REG_DIR"/.projects.*   # temporários órfãos de execuções interrompidas (seguro sob o lock)
+}
+reg_put() {  # nome caminho perfil — substitui entradas com o mesmo nome OU caminho; exige reg_lock
+  touch "$REG"
   local tmp; tmp="$(mktemp "$REG_DIR/.projects.XXXXXX")"
-  {
-    if have flock; then flock -x 9; fi
-    N="$1" P="$2" awk -F'|' 'BEGIN{n=ENVIRON["N"]; p=ENVIRON["P"]} !($1==n || $2==p)' "$REG" > "$tmp"
-    printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$tmp"
-    mv -f "$tmp" "$REG"
-  } 9>"$REG_DIR/.lock"
+  N="$1" P="$2" awk -F'|' 'BEGIN{n=ENVIRON["N"]; p=ENVIRON["P"]} !($1==n || $2==p)' "$REG" > "$tmp"
+  printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$tmp"
+  mv -f "$tmp" "$REG"
 }
 resolve() {  # aceita nome registrado ou caminho
   local a="$1" p
@@ -104,9 +120,12 @@ resolve() {  # aceita nome registrado ou caminho
   p="$(reg_path "$a")"; [[ -n "$p" ]] && { echo "$p"; return; }
   die "projeto '$a' não é um diretório nem um nome registrado (veja: jarvis ls)"
 }
-session_name() {  # nome registrado (ou basename) sanitizado para o tmux
-  local path="$1" n; n="$(reg_name_of "$path")"; [[ -n "$n" ]] || n="$(basename "$path")"
-  printf '%s' "$n" | tr -c 'A-Za-z0-9_-' '_'
+session_name() {  # nome registrado (ou basename) sanitizado para o tmux, injetivo
+  local path="$1" n s; n="$(reg_name_of "$path")"; [[ -n "$n" ]] || n="$(basename "$path")"
+  s="$(printf '%s' "$n" | tr -c 'A-Za-z0-9_-' '_')"
+  # se a sanitização mudou o nome (ex.: 'a.b' -> 'a_b'), sufixo do hash do caminho evita colidir com 'a_b'
+  if [[ "$s" != "$n" ]]; then s="$s-$(printf '%s' "$path" | sha256sum | cut -c1-8)"; fi
+  printf '%s' "$s"
 }
 
 # ---- bootloader por CLI: bloco delimitado e versionado ----------------------
@@ -140,16 +159,26 @@ EOF
 #  - bloco legado (versão antiga do jarvis, sem marcadores) -> substitui;
 #  - BEGIN sem END              -> erro (arquivo corrompido, não adivinhar);
 #  - nada                       -> acrescenta o bloco ao fim, preservando o texto.
+marker_lines() {  # tag < arquivo -> nº de linhas que começam (após espaços) com a tag
+  T="$1" awk 'BEGIN{t=ENVIRON["T"]} { l=$0; sub(/^[ \t]+/, "", l) } index(l,t)==1{n++} END{print n+0}'
+}
+check_rendered() {  # out_file -> exatamente 1 bloco gerenciado, no início da linha
+  [[ "$(marker_lines "$BEGIN_TAG" < "$1")" -eq 1 && "$(marker_lines "$END_TAG" < "$1")" -eq 1 ]] \
+    && grep -q "^$BEGIN_TAG v=$BOOT_VERSION " "$1"
+}
 render_bootloader() {  # file block_file out_file
   local file="$1" block="$2" out="$3"
   if [[ ! -f "$file" ]]; then cp "$block" "$out"; return 0; fi
-  local nb ne; nb="$(grep -cF -- "$BEGIN_TAG" "$file" || true)"; ne="$(grep -cF -- "$END_TAG" "$file" || true)"
+  # marcador = linha que COMEÇA com a tag (indentação tolerada); menção no meio da linha é texto
+  local nb ne
+  nb="$(marker_lines "$BEGIN_TAG" < "$file")"; ne="$(marker_lines "$END_TAG" < "$file")"
   if [[ "$nb" -gt 0 || "$ne" -gt 0 ]]; then
     [[ "$nb" -eq 1 && "$ne" -eq 1 ]] || die "$file: marcadores JARVIS inconsistentes (BEGIN=$nb END=$ne); corrija à mão"
     B="$BEGIN_TAG" E="$END_TAG" BF="$block" awk '
       BEGIN{b=ENVIRON["B"]; e=ENVIRON["E"]; bf=ENVIRON["BF"]}
-      index($0,b)==1 { while ((getline l < bf) > 0) print l; skip=1; next }
-      skip && index($0,e)==1 { skip=0; next }
+      { t=$0; sub(/^[ \t]+/, "", t) }
+      !skip && index(t,b)==1 { while ((getline l < bf) > 0) print l; skip=1; next }
+      skip && index(t,e)==1 { skip=0; next }
       !skip { print }' "$file" > "$out"
     return 0
   fi
@@ -179,7 +208,7 @@ jarvis_commit() {
 
 # ---- add: onboarda um projeto ---------------------------------------------
 cmd_add() {
-  need awk grep mktemp readlink cmp tail
+  need awk grep mktemp readlink cmp tail flock find
   local target="" profile="" mode="link" name=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -188,6 +217,7 @@ cmd_add() {
       --name) [[ $# -ge 2 ]] || die "--name requer um nome"; name="$2"; shift 2;;
       --name=*) name="${1#*=}"; shift;;
       --copy) mode="copy"; shift;;
+      --) shift; while [[ $# -gt 0 ]]; do [[ -z "$target" ]] || die "argumento extra: $1"; target="$1"; shift; done;;
       -*) die "opção desconhecida: $1 (jarvis add <caminho> [--profile <nome>] [--copy] [--name <nome>])";;
       *) [[ -z "$target" ]] || die "argumento extra: $1"; target="$1"; shift;;
     esac
@@ -195,9 +225,19 @@ cmd_add() {
   [[ -n "$target" ]] || die "uso: jarvis add <caminho> [--profile <nome>] [--copy] [--name <nome>]"
   valid_path "$target" || die "caminho com '|' ou quebra de linha não é suportado: $(printf '%q' "$target")"
   [[ -d "$target" ]] || die "'$target' não é um diretório"
-  target="$(cd "$target" && pwd -P)"
+  target="$(cd -- "$target" && pwd -P)"
   valid_path "$target" || die "caminho com '|' ou quebra de linha não é suportado: $(printf '%q' "$target")"
   path_within "$target" "$JARVIS_HOME" && die "o JARVIS não se instala dentro do próprio repositório ($target)"
+
+  # o Jarvis só escreve DENTRO do projeto: nada em .engineering pode ser symlink (exceto a política, gerenciada)
+  local eng="$target/.engineering" x
+  [[ ! -L "$eng" ]] || die "$eng é um symlink ($(readlink "$eng")); recusa por segurança — use um diretório real"
+  for x in state state/instances state/board .gitignore jarvis.lock; do
+    [[ ! -L "$eng/$x" ]] || die "$eng/$x é um symlink; recusa por segurança"
+  done
+
+  # lock do registro durante todo o add: checagem de colisão e escrita são atômicas entre processos
+  reg_lock
 
   # nome: --name > nome já registrado para este caminho > basename
   [[ -n "$name" ]] || name="$(reg_name_of "$target")"
@@ -215,25 +255,39 @@ cmd_add() {
   local clis; mapfile -t clis < <(detected_clis)
   [[ ${#clis[@]} -gt 0 ]] || clis=(claude)
 
-  # --- pré-checagem: nada é escrito se alguma escrita for falhar ---
+  # --- pré-checagem: nada é escrito no projeto se alguma escrita for falhar ---
   [[ -w "$target" ]] || die "sem permissão de escrita em $target"
-  local eng="$target/.engineering" cli f
+  local cli f
   [[ ! -e "$eng" || ( -d "$eng" && -w "$eng" ) ]] || die "sem permissão de escrita em $eng"
   for cli in "${clis[@]}"; do
     f="$target/$(cli_boot_file "$cli")"
     [[ "$f" != "$target/" ]] || die "CLI sem bootloader conhecido: $cli"
     [[ ! -e "$f" || ( -f "$f" && -w "$f" ) ]] || die "sem permissão de escrita em $f (corrija o dono no escopo mínimo)"
   done
-  # valida marcadores ANTES de escrever qualquer coisa
-  local work; work="$(mktemp -d "$target/.jarvis-add.XXXXXX")"
-  CLEANUP_DIR="$work"; trap 'rm -rf -- "$CLEANUP_DIR"' EXIT
+  # prepara e valida tudo FORA do projeto antes de escrever qualquer coisa
+  local prep; prep="$(mktemp -d "${TMPDIR:-/tmp}/jarvis-add.XXXXXX")"
+  CLEANUP_DIR2="$prep"; arm_cleanup
   for cli in "${clis[@]}"; do
     f="$target/$(cli_boot_file "$cli")"
-    boot_block "$cli" "$profile" > "$work/block.$cli"
-    ( render_bootloader "$f" "$work/block.$cli" "$work/out.$cli" ) || die "bootloader não pôde ser preparado: $f"
+    boot_block "$cli" "$profile" > "$prep/block.$cli"
+    ( render_bootloader "$f" "$prep/block.$cli" "$prep/out.$cli" ) || die "bootloader não pôde ser preparado: $f"
+    check_rendered "$prep/out.$cli" || die "bootloader de $f não ficou com exatamente um bloco JARVIS; corrija os marcadores à mão"
   done
+  local gi="$eng/.gitignore" line
+  cp "$gi" "$prep/gi" 2>/dev/null || : > "$prep/gi"
+  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*'; do
+    grep -qxF -- "$line" "$prep/gi" || printf '%s\n' "$line" >> "$prep/gi"
+  done
+  printf '# gerado por jarvis add; não editar à mão\nprofile=%s\nmode=%s\njarvis_commit=%s\nboot_version=%s\n' \
+    "$profile" "$mode" "$(jarvis_commit)" "$BOOT_VERSION" > "$prep/lock"
 
-  # --- escrita ---
+  # --- escrita: .gitignore PRIMEIRO, para que uma interrupção não deixe nada versionável ---
+  mkdir -p "$eng"
+  prune_orphans "$eng" .jarvis-add
+  local d; for d in "$target"/.jarvis-add.*; do [[ -d "$d" && ! -L "$d" ]] && rm -rf -- "$d"; done  # legado (<= 6d42eb3)
+  local work; work="$(mktemp -d "$eng/.jarvis-add.$$.XXXXXX")"
+  CLEANUP_DIR="$work"
+  cp "$prep/gi" "$work/gi"; install_file "$work/gi" "$gi"
   mkdir -p "$eng/state/instances" "$eng/state/board"
   local dest="$eng/jarvis"
   if [[ "$mode" == "copy" ]]; then
@@ -256,26 +310,16 @@ cmd_add() {
   prune_backups "$eng"
 
   # versão da política: dado portátil e versionável (o symlink/cópia não é)
-  printf '# gerado por jarvis add; não editar à mão\nprofile=%s\nmode=%s\njarvis_commit=%s\nboot_version=%s\n' \
-    "$profile" "$mode" "$(jarvis_commit)" "$BOOT_VERSION" > "$work/lock"
-  install_file "$work/lock" "$eng/jarvis.lock"
-
-  # estado e política local não são versionados; garante as linhas (merge idempotente)
-  local gi="$eng/.gitignore" line
-  cp "$gi" "$work/gi" 2>/dev/null || : > "$work/gi"
-  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*'; do
-    grep -qxF -- "$line" "$work/gi" || printf '%s\n' "$line" >> "$work/gi"
-  done
-  install_file "$work/gi" "$gi"
+  cp "$prep/lock" "$work/lock"; install_file "$work/lock" "$eng/jarvis.lock"
 
   for cli in "${clis[@]}"; do
     f="$target/$(cli_boot_file "$cli")"
-    install_file "$work/out.$cli" "$f"
+    cp "$prep/out.$cli" "$work/out.$cli"; install_file "$work/out.$cli" "$f"
     echo "  bootloader ok em $(basename "$f") (cli: $cli, perfil: $profile)"
   done
 
   reg_put "$name" "$target" "$profile"
-  rm -rf -- "$work"; trap - EXIT
+  rm -rf -- "$work" "$prep"; CLEANUP_DIR=""; CLEANUP_DIR2=""
   echo "registrado como '$name' (perfil: $profile). Rode uma vez no projeto:"
   echo "  \"Leia .engineering/jarvis/BOOTSTRAP_PROMPT.txt e adapte o ENGINEERING OS a este repositório.\""
 }
@@ -538,7 +582,7 @@ cmd_profile() {
 
 # ---- up: sessão tmux por projeto, janela por CLI --------------------------
 cmd_up() {
-  have tmux || die "tmux não encontrado"
+  have tmux || die "tmux não encontrado"; need sha256sum
   local name_or_path="${1:-}" cli="${2:-claude}"
   [[ -n "$name_or_path" ]] || die "uso: jarvis up <nome|caminho> [claude|codex|gemini|agy]"
   local path; path="$(resolve "$name_or_path")"
@@ -563,7 +607,7 @@ cmd_up() {
 }
 
 cmd_down() {
-  have tmux || die "tmux não encontrado"
+  have tmux || die "tmux não encontrado"; need sha256sum
   local p s; p="$(resolve "${1:?uso: jarvis down <nome|caminho>}")"; s="$(session_name "$p")"
   if tmux kill-session -t "=$s" 2>/dev/null; then echo "sessão '$s' encerrada"; else echo "sessão '$s' não estava aberta"; fi
 }
