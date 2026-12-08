@@ -9,7 +9,7 @@ A autoridade normativa completa continua sendo `ENGINEERING_OS_SPEC.md`. O Core 
 
 Em toda sessão:
 
-1. para tarefa não trivial, grave primeiro `.engineering/state/instances/<id>/MISSION.md` (gabarito `templates/MISSION.md`); na retomada, leia `.engineering/state/instances/*/MISSION.md` antes de qualquer outra coisa;
+1. para tarefa não trivial, grave primeiro `.engineering/state/instances/<id>/MISSION.md` (gabarito `templates/MISSION.md`); na retomada, leia `.engineering/state/instances/*/MISSION.md` antes de qualquer outra coisa e retome só pela regra de ownership de `JARVIS_BOOT.md` (nunca por recência);
 2. carregue `JARVIS_BOOT.md` (precedência de segurança, state-first, roteador, mapa deste Core);
 3. descubra capabilities e estado atual do repositório;
 4. classifique a task T0–T4;
