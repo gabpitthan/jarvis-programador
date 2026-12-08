@@ -768,7 +768,8 @@ t_G29_interpolacao_js_aceita_literal_curto_aborta() {
   run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add
   assert_new_refused && assert_nofile "$T/o2"
 }
-# G30: credencial FALSA em arquivo de teste só passa com isenção declarada (arquivo de teste + contagem exata);
+fp() { printf '%s' "$1" | sha256sum | cut -c1-64; }   # fingerprint de credencial (sha256 do valor)
+# G30: credencial FALSA em arquivo de teste só passa com isenção declarada (arquivo de teste + contagem + pin);
 # padrões fortes nunca são isentáveis
 t_G30_isencao_de_fixture_de_teste_com_contagem() {
   make_template_json "$T/tpl"; mkdir -p "$T/tpl/apps/api/test"
@@ -776,9 +777,9 @@ t_G30_isencao_de_fixture_de_teste_com_contagem() {
   tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m fx
   local mf="$T/tpl/template.manifest.json"
   run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused || return 1
-  python3 -I - "$mf" 2 apps/api/test/env.spec.ts <<'EOF' || return 1
+  python3 -I - "$mf" 2 apps/api/test/env.spec.ts "$(fp x1)" "$(fp SEGREDO)" <<'EOF' || return 1
 import json, sys
-d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture"}]
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture", "fingerprints": sys.argv[4:]}]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 EOF
   tgit -C "$T/tpl" commit -qam ok2
@@ -788,21 +789,61 @@ EOF
   printf "const C = 'postgresql://u:outra@127.0.0.1/x';\n" >> "$T/tpl/apps/api/test/env.spec.ts"; tgit -C "$T/tpl" commit -qam mais
   run_j new "$T/o3" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o3" || return 1
   # isenção para arquivo que não é de teste -> manifesto recusado
-  python3 -I - "$mf" 1 apps/api/src/customization.ts <<'EOF' || return 1
+  python3 -I - "$mf" 1 apps/api/src/customization.ts "$(fp x1)" <<'EOF' || return 1
 import json, sys
-d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "x"}]
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "x", "fingerprints": sys.argv[4:]}]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 EOF
   tgit -C "$T/tpl" checkout -q HEAD~1 -- apps/api/test/env.spec.ts; tgit -C "$T/tpl" commit -qam naoteste
   run_j new "$T/o4" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o4" || return 1
   # padrão forte num arquivo isento -> aborta mesmo assim
-  python3 -I - "$mf" 2 apps/api/test/env.spec.ts <<'EOF' || return 1
+  python3 -I - "$mf" 2 apps/api/test/env.spec.ts "$(fp x1)" "$(fp SEGREDO)" <<'EOF' || return 1
 import json, sys
-d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture"}]
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [{"file": sys.argv[3], "count": int(sys.argv[2]), "reason": "fixture", "fingerprints": sys.argv[4:]}]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 EOF
   printf "const T = 'ghp_%s';\n" "$(printf 'a%.0s' {1..36})" >> "$T/tpl/apps/api/test/env.spec.ts"; tgit -C "$T/tpl" commit -qam forte
   run_j new "$T/o5" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o5"
+}
+# G31 (N10R2/M, probe do Codex): isenção fixada no conteúdo — senha trocada com a MESMA contagem é recusada;
+# pin por sha256 do arquivo; isenção sem pin, com pin desconhecido ou desatualizada é recusada
+t_G31_isencao_fixada_no_conteudo() {
+  make_template_json "$T/tpl"; mkdir -p "$T/tpl/tests"
+  local spec="$T/tpl/tests/config.spec.ts" mf="$T/tpl/template.manifest.json"
+  printf "export const testUrl = 'postgresql://test:fixture-password-original@127.0.0.1/test';\n" > "$spec"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m fx
+  setex() { python3 -I - "$mf" "$1" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["secret_scan_exempt"] = [json.loads(sys.argv[2])]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+EOF
+  tgit -C "$T/tpl" commit -qam ex; }
+  # 1) fingerprints do valor revisado -> aceita
+  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"fingerprints\":[\"$(fp fixture-password-original)\"]}"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  grep -q "$(fp fixture-password-original)" "$T/o1/.template-manifest.json" || fail_msg "pin não registrado no manifest gerado" || return 1
+  # 2) senha trocada, mesma contagem -> recusa (probe do Codex)
+  printf "export const testUrl = 'postgresql://test:SYNTHETIC_CHANGED_SENSITIVE_VALUE_234@127.0.0.1/test';\n" > "$spec"; tgit -C "$T/tpl" commit -qam troca
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o2" || return 1
+  # 3) pin por sha256 do arquivo (como está no template) -> aceita; arquivo muda, mesma contagem -> recusa
+  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\"}"
+  run_j new "$T/o3" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  printf "export const testUrl = 'postgresql://test:outra-senha-qualquer@127.0.0.1/test';\n" > "$spec"; tgit -C "$T/tpl" commit -qam troca2
+  run_j new "$T/o4" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o4" || return 1
+  # 4) isenção sem pin (formato antigo), com os dois pins, chave desconhecida ou fingerprints != count -> manifesto recusado
+  local bad
+  for bad in '{"file":"tests/config.spec.ts","count":1,"reason":"fixture"}' \
+             "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
+             "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"],\"allow\":true}" \
+             "{\"file\":\"tests/config.spec.ts\",\"count\":2,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
+             '{"file":"tests/config.spec.ts","count":1,"reason":"f","sha256":"abc"}'; do
+    setex "$bad"
+    run_j new "$T/o5" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o5" || { fail_msg "aceitou: $bad"; return 1; }
+  done
+  # 5) isenção desatualizada (arquivo isento sem ocorrência) -> recusa
+  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}"
+  printf "export const ok = 1;\n" > "$spec"; tgit -C "$T/tpl" commit -qam limpo
+  run_j new "$T/o6" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o6"
 }
 # R01: real e opcional — JARVIS_REAL_TEMPLATE=<repo do saas-base-template> [JARVIS_REAL_REF=<sha>] [JARVIS_REAL_MANIFEST=<json>]
 # gera o projeto, roda npm ci --ignore-scripts, prisma generate e o typecheck da API. Precisa de rede (registry npm).
