@@ -30,8 +30,10 @@ RC=0            # exit code do último run_*
 # ---------------------------------------------------------------- harness
 real_tool() { local p; p="$(type -P "$1" 2>/dev/null)" || return 1; printf '%s\n' "$p"; }
 
+SBLIST=""      # sandboxes criados (inclusive por testes que recriam o sandbox dentro do subshell)
 new_sandbox() {
   T="$(mktemp -d "${TMPDIR:-/tmp}/jarvis-test.XXXXXX")"
+  [[ -n "$SBLIST" ]] && printf '%s\n' "$T" >> "$SBLIST"
   mkdir -p "$T/home" "$T/bin" "$T/j"
   local t p
   for t in "${TOOLS[@]}"; do p="$(real_tool "$t")" && ln -s "$p" "$T/bin/$t"; done
@@ -621,6 +623,7 @@ t_G22_manifest_ponto_ponto_so_como_componente() {
 # ---------------------------------------------------------------- runner
 main() {
   local filters=("$@") fns fn id ok n=0 r
+  SBLIST="$(mktemp "${TMPDIR:-/tmp}/jarvis-test-list.XXXXXX")"
   mapfile -t fns < <(declare -F | awk '{print $3}' | grep -E '^t_[A-Z][0-9]+_' | sort)
   echo "# Jarvis tests — árvore: $SRC"
   for fn in "${fns[@]}"; do
@@ -633,7 +636,9 @@ main() {
     else FAIL=$((FAIL+1)); FAILED+=("$id"); echo "not ok $n - ${fn#t_}"; [[ -f "$T/.fail" ]] && cat "$T/.fail"; fi
     [[ -f "$T/.note" ]] && cat "$T/.note"
     cleanup_sandbox
+    local sb; while IFS= read -r sb; do T="$sb"; cleanup_sandbox; done < "$SBLIST"; : > "$SBLIST"
   done
+  rm -f "$SBLIST"
   echo "1..$n"
   echo "# PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
   [[ $FAIL -eq 0 ]] || echo "# FAILED: ${FAILED[*]}"
