@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${JARVIS_UNDER_TEST:-$ROOT}"
 TOOLS=(bash sh env cat mkdir touch awk sed grep readlink dirname basename cp mv rm ln
        date pwd column printf tr head tail ls mktemp chmod sort git sha256sum find wc
-       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee sleep)
+       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee sleep python3)
 HOST_STRINGS='usekonnex|claudeuser|git-credentials-konnex|whitelabel|whaticket|konnex|/root/'
 
 PASS=0; FAIL=0; SKIP=0; FAILED=(); SKIPPED=()
