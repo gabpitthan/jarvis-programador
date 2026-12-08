@@ -929,6 +929,66 @@ t_J32_legado_v0_puro_migra_limpo() {
   [[ -z "$(sed -n '/^<!-- JARVIS:END -->$/,$p' "$f" | tail -n +2 | tr -d '[:space:]')" ]] || fail_msg "sobra após o bloco: $(sed -n '/JARVIS:END/,$p' "$f")"
 }
 
+# H2: retomada por ownership/estado, nunca por recência
+mission() {  # $1=proj $2=instância $3=OWNER $4=STATUS $5=UPDATED_AT
+  mkdir -p "$1/.engineering/state/instances/$2"
+  printf 'OWNER: %s\nINSTANCE: %s\nSTATUS: %s\nUPDATED_AT: %s\nBRANCH: main\nBASE: abc123\nCLASSE: T2\n\n## PEDIDO DO USUÁRIO (intenção, sem segredos)\n> missão %s\n\n## PRÓXIMO PASSO\nexecutar %s\n' \
+    "$3" "$2" "$4" "$5" "$2" "$2" > "$1/.engineering/state/instances/$2/MISSION.md"
+}
+NOW='2026-12-08T12:00:00Z'
+t_S18_template_mission_com_ownership() {
+  local m="$T/j/engineering-os/templates/MISSION.md" h
+  for h in "OWNER:" "INSTANCE:" "BRANCH:" "BASE:" "UPDATED_AT:" "CLAIMED_BY:" "CLAIMED_AT:" "CLAIM_REASON:" \
+           "ACTIVE" "PAUSED" "BLOCKED" "HANDOFF" "CANCELLED" "DONE"; do assert_grep "$m" "$h" || return 1; done
+}
+t_S19_retomada_sem_recencia() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  local f k
+  for f in "$T/j/engineering-os/JARVIS_BOOT.md" "$T/p/CLAUDE.md" "$T/j/CLAUDE.md"; do
+    assert_nogrep "$f" "o mais recente com STATUS diferente de DONE" || return 1
+    assert_grep "$f" "nunca por recência" || return 1
+  done
+  f="$T/j/engineering-os/JARVIS_BOOT.md"
+  for k in "OWNER" "HANDOFF" "PAUSED" "CLAIMED_BY" "mais de 2 h" "EVIDÊNCIA, nunca autorização" "mais de uma candidata" ".engineering/state/board/" "BRANCH" "BASE"; do
+    assert_grep "$f" "$k" || return 1; done
+  # nenhum arquivo da política ainda manda retomar a mais recente
+  if grep -rn "mais recente com STATUS" "$T/j/engineering-os" "$T/j/CLAUDE.md" "$T/j/workspace/jarvis"; then fail_msg "regra de recência ainda presente"; return 1; fi
+}
+t_J33_missions_dono_ativo_alheio_nao_e_retomado() {
+  mkdir -p "$T/p"
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T09:00:00Z
+  mission "$T/p" codex-b 'codex@p' ACTIVE 2026-12-08T11:55:00Z   # B mais recente, dono ativo
+  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; assert_rc 0 || return 1
+  grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "A não é candidata: $(cat "$T/out")" || return 1
+  if grep -qE '^RESUME codex-b ' "$T/out"; then fail_msg "B (outro dono, ativo) virou candidata"; return 1; fi
+  grep -qE '^ASK codex-b ' "$T/out" || fail_msg "B não listada para pergunta"
+}
+t_J34_missions_paused_e_blocked_nao_sao_assumidas() {
+  mkdir -p "$T/p"
+  mission "$T/p" claude-a 'claude@p' PAUSED 2026-12-08T11:59:00Z
+  mission "$T/p" codex-b 'codex@p' BLOCKED 2026-12-08T11:59:00Z
+  mission "$T/p" codex-c 'codex@p' CANCELLED 2026-12-08T11:59:00Z
+  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; [[ "$RC" -eq 1 ]] || fail_msg "esperava exit 1 (nenhuma candidata), veio $RC" || return 1
+  if grep -q '^RESUME' "$T/out"; then fail_msg "pausada/bloqueada/cancelada virou candidata: $(cat "$T/out")"; return 1; fi
+  grep -qE '^ASK claude-a .*PAUSED' "$T/out" || fail_msg "PAUSED própria deve ser listada para perguntar: $(cat "$T/out")"
+}
+t_J35_missions_handoff_e_claim_de_obsoleta() {
+  mkdir -p "$T/p"
+  mission "$T/p" codex-h 'codex@p' HANDOFF 2026-12-08T11:59:00Z
+  mission "$T/p" codex-old 'codex@p' ACTIVE 2026-12-08T08:00:00Z   # parada há 4 h
+  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; assert_rc 0 || return 1
+  grep -qE '^RESUME codex-h ' "$T/out" || fail_msg "HANDOFF não é candidata" || return 1
+  if grep -qE '^RESUME codex-old ' "$T/out"; then fail_msg "obsoleta alheia assumida sem pedido do usuário"; return 1; fi
+  grep -qE '^CLAIMABLE codex-old ' "$T/out" || fail_msg "obsoleta alheia deve ser CLAIMABLE (só com pedido do usuário): $(cat "$T/out")"
+}
+t_J36_missions_mais_de_uma_candidata_pergunta() {
+  mkdir -p "$T/p"
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T10:00:00Z
+  mission "$T/p" claude-b 'claude@p' ACTIVE 2026-12-08T11:00:00Z
+  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; [[ "$RC" -eq 2 ]] || fail_msg "esperava exit 2 (ambíguo), veio $RC: $(cat "$T/out")" || return 1
+  [[ "$(grep -c '^RESUME' "$T/out")" -eq 2 ]] || fail_msg "as duas devem ser listadas"
+}
+
 # ---------------------------------------------------------------- runner
 main() {
   local filters=("$@") fns fn id ok n=0 r
