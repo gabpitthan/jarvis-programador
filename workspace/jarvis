@@ -21,6 +21,9 @@
 # declarado, filtrados pela allow-list `template.manifest` do template; aborta
 # (fail-closed) se houver segredo/estado versionado, árvore suja sem --ref, ou
 # destino inválido. Grava .template-manifest.json com sha256 de cada arquivo.
+# Nada do template é executado (git só sobre um clone recém-criado, sem hooks,
+# fsmonitor nem filtros do template). Arquivos > 5 MiB exigem 'large: <padrão>'
+# no template.manifest; a varredura de segredos inclui binários.
 set -euo pipefail
 
 # resolve o caminho real: jarvis costuma rodar via symlink em ~/.local/bin
@@ -340,19 +343,27 @@ DENY_BASENAMES=( '.env' '.env.*' '*.pem' '*.key' '*.p12' '*.pfx' '*.jks' '*.keys
   '*.sql.gz' '*.bak' '*.log' 'CAPABILITY_MATRIX*.md' )
 DENY_ALLOWED_BASENAMES=( '.env.example' )
 DENY_DIRS=( 'node_modules' '.git' 'dumps' 'backup' 'backups' 'coverage' 'graphify-out' )
-DENY_PREFIXES=( '.engineering/state/' '.engineering/jarvis/' '.engineering/jarvis.anterior-' '.engineering/jarvis.staging-' )
-DENY_EXACT=( '.engineering/jarvis' )
-SECRET_RE='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}'
-URL_CRED_RE='[a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^@/[:space:]]+@'
-URL_CRED_PLACEHOLDER_RE='://[^:]+:(\$\{?[A-Za-z_]+\}?|<[^>]*>|[A-Za-z_]*(CHANGE|change|example|EXAMPLE|placeholder|PLACEHOLDER|password|senha|xxx|XXX)[A-Za-z_]*)@'
+SECRET_RE='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}'
+# usuário pode ser vazio (redis://:senha@host)
+URL_CRED_RE='[a-z][a-z0-9+.-]*://[^/:@[:space:]]*:[^@/[:space:]]+@'
+# atribuição estilo .env/shell no início da linha: CHAVE=valor
+KEY_ASSIGN_RE='^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*(SECRET|PASSWORD|PASSWD|PRIVATE_KEY|VAPID_PRIVATE|API_KEY|TOKEN)[A-Z0-9_]*[[:space:]]*=.*'
+# placeholder aceito = o VALOR INTEIRO (não substring): vazio, ${VAR}/$VAR, <...>, CHANGE_ME, password, xxx...
+PLACEHOLDER_RE='^(|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^<>]*>|change[_-]?me|password|senha|secret|example|placeholder|x{3,}|\*{3,}|your[_-][a-z0-9_-]*|replace[_-][a-z0-9_-]*)$'
+MAX_FILE_BYTES=$((5*1024*1024))   # acima disso só com 'large: <padrão>' no template.manifest
+sgit() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }  # git sem executar nada do repositório
 
 die_new() { echo "erro (new): $*" >&2; exit 1; }
 
 deny_match() {  # caminho -> 0 se negado (imprime motivo)
   local p="$1" b d pat
   b="${p##*/}"
-  for pat in "${DENY_EXACT[@]}"; do [[ "$p" == "$pat" ]] && { echo "política Jarvis local ($pat)"; return 0; }; done
-  for pat in "${DENY_PREFIXES[@]}"; do [[ "$p" == "$pat"* ]] && { echo "estado/política Jarvis ($pat)"; return 0; }; done
+  # estado/política Jarvis em QUALQUER profundidade (monorepo: apps/x/.engineering/state/...)
+  case "/$p" in
+    */.engineering/state/*) echo "estado Jarvis versionado (.engineering/state/)"; return 0;;
+    */.engineering/jarvis|*/.engineering/jarvis/*|*/.engineering/jarvis.anterior-*|*/.engineering/jarvis.staging-*)
+      echo "política Jarvis local (.engineering/jarvis*)"; return 0;;
+  esac
   IFS='/' read -r -a parts <<< "$p"
   for d in "${parts[@]:0:${#parts[@]}-1}"; do
     for pat in "${DENY_DIRS[@]}"; do [[ "$d" == "$pat" ]] && { echo "diretório proibido ($pat/)"; return 0; }; done
@@ -364,9 +375,10 @@ deny_match() {  # caminho -> 0 se negado (imprime motivo)
   done
   return 1
 }
-allow_match() {  # caminho -> 0 se a allow-list do template o inclui
-  local p="$1" pat
-  for pat in "${ALLOW[@]}"; do
+allow_match() {  # caminho [padrões...] -> 0 se algum padrão o inclui (padrão: ALLOW)
+  local p="$1" pat; shift
+  local pats=("$@"); [[ $# -gt 0 ]] || pats=("${ALLOW[@]}")
+  for pat in "${pats[@]}"; do
     if [[ "$pat" == */ ]]; then [[ "$p" == "$pat"* ]] && return 0
     else
       # shellcheck disable=SC2053
@@ -376,6 +388,25 @@ allow_match() {  # caminho -> 0 se a allow-list do template o inclui
   return 1
 }
 json_str_ok() { [[ "$1" != *'"'* && "$1" != *'\'* && ! "$1" =~ [[:cntrl:]] ]]; }
+is_placeholder() { [[ "${1,,}" =~ $PLACEHOLDER_RE ]]; }
+manifest_entry_ok() { [[ "$1" != /* && "/$1/" != */../* ]]; }
+# varredura de segredos em TODO arquivo exportado, inclusive binário (grep -a); só imprime nomes
+scan_secrets() {  # dir -> imprime arquivos com segredo
+  local dir="$1" f m v
+  ( cd "$dir" && grep -ralE -e "$SECRET_RE" . 2>/dev/null || true )
+  ( cd "$dir" && grep -raoE --null -e "$URL_CRED_RE" . 2>/dev/null || true ) |
+    while IFS= read -r -d '' f && IFS= read -r m; do
+      v="${m#*://}"; v="${v#*:}"; v="${v%@}"
+      if ! is_placeholder "$v"; then printf '%s\n' "$f"; fi
+    done
+  ( cd "$dir" && grep -raoE --null -e "$KEY_ASSIGN_RE" . 2>/dev/null || true ) |
+    while IFS= read -r -d '' f && IFS= read -r m; do
+      v="${m#*=}"; v="${v%%[[:space:]]#*}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+      v="${v%$'\r'}"; [[ "$v" == \"*\" || "$v" == \'*\' ]] && v="${v:1:${#v}-2}"
+      if [[ ${#v} -ge 8 ]] && ! is_placeholder "$v"; then printf '%s\n' "$f"; fi
+    done
+  return 0
+}
 sanitize_url() {  # remove credenciais de URLs
   printf '%s' "$1" | sed -E 's#^([a-z][a-z0-9+.-]*://)[^/@]*@#\1#'
 }
@@ -409,49 +440,63 @@ cmd_new() {
   path_within "$dest" "$JARVIS_HOME" && die_new "destino dentro do repositório do Jarvis: $dest"
 
   # --- origem ---
-  local stage; stage="$(mktemp -d "$parent/.jarvis-new.XXXXXX")"
-  CLEANUP_DIR="$stage"; trap 'rm -rf -- "$CLEANUP_DIR"' EXIT
-  local src local_src=0 dirty=false
+  prune_orphans "$parent" .jarvis-new
+  local stage; stage="$(mktemp -d "$parent/.jarvis-new.$$.XXXXXX")"
+  CLEANUP_DIR="$stage"; arm_cleanup
+  # Nada do repositório do template é executado: todo git roda num clone bare/mirror
+  # recém-criado (config/hooks/filtros do template não vêm junto); no template local
+  # só se lê HEAD/toplevel/remote.origin.url, com fsmonitor e hooks desligados.
+  local src="$stage/src.git" local_src=0 dirty=false top="" head_sha=""
   if [[ -d "$tpl" ]]; then
     local_src=1
-    src="$(cd "$tpl" && pwd -P)"
-    git -C "$src" rev-parse --git-dir >/dev/null 2>&1 || die_new "template não é um repositório git: $tpl"
-    local top; top="$(git -C "$src" rev-parse --show-toplevel 2>/dev/null || echo "$src")"
+    local tdir; tdir="$(cd -- "$tpl" && pwd -P)"
+    top="$(sgit -C "$tdir" rev-parse --show-toplevel 2>/dev/null)" || die_new "template não é um repositório git: $tpl"
     path_within "$dest" "$top" && die_new "destino dentro do template: $dest"
     path_within "$top" "$JARVIS_HOME" && die_new "o template não pode ser o próprio Jarvis"
-    local st; st="$(git -C "$src" status --porcelain=v1 --untracked-files=all 2>/dev/null)"
+    head_sha="$(sgit -C "$top" rev-parse --verify --quiet HEAD 2>/dev/null)" || die_new "template sem commits: $tpl"
+    sgit clone --quiet --mirror --no-local --no-hardlinks -- "$top" "$src" >/dev/null 2>&1 || die_new "falha ao ler o template"
+    sgit -C "$src" cat-file -e "$head_sha^{commit}" 2>/dev/null || die_new "HEAD do template ($head_sha) não está em nenhuma ref"
+    # sujeira medida com índice temporário sobre o clone (sem config/filtros do template)
+    local st
+    GIT_INDEX_FILE="$stage/index" sgit --git-dir="$src" --work-tree="$top" read-tree "$head_sha" 2>/dev/null || die_new "falha ao ler a árvore do template"
+    st="$(GIT_INDEX_FILE="$stage/index" sgit --git-dir="$src" --work-tree="$top" status --porcelain=v1 --untracked-files=all 2>/dev/null | grep -v '^?? \.git$' || true)"
     [[ -z "$st" ]] || dirty=true
     if [[ -z "$ref" ]]; then
       [[ "$dirty" == false ]] || die_new "árvore do template suja e --ref não informado; arquivos:"$'\n'"$st"
       ref=HEAD
     fi
+    [[ "$ref" == HEAD || "$ref" == HEAD[~^]* ]] && ref="$head_sha${ref#HEAD}"
   else
     [[ -n "$ref" ]] || die_new "template remoto exige --ref <sha>"
     [[ "$tpl" =~ ^(https://|ssh://|git@|file://) ]] || die_new "template não é diretório nem URL git suportada: $tpl"
-    git clone --quiet --bare --no-tags -- "$tpl" "$stage/src.git" >/dev/null 2>&1 || die_new "falha ao clonar o template"
-    src="$stage/src.git"
+    sgit clone --quiet --bare -- "$tpl" "$src" >/dev/null 2>&1 || die_new "falha ao clonar o template"
   fi
 
   local sha
-  sha="$(git -C "$src" rev-parse --verify --quiet --end-of-options "$ref^{commit}" 2>/dev/null)" || die_new "ref inválida ou não é commit: $ref"
+  sha="$(sgit -C "$src" rev-parse --verify --quiet --end-of-options "$ref^{commit}" 2>/dev/null)" || die_new "ref inválida ou não é commit: $ref"
   [[ "$sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die_new "ref não resolveu para um SHA: $ref"
 
   # --- allow-list do template ---
   local manifest_txt
-  manifest_txt="$(git -C "$src" show "$sha:template.manifest" 2>/dev/null)" || die_new "template.manifest ausente na raiz do template em $sha"
-  ALLOW=()
+  manifest_txt="$(sgit -C "$src" cat-file blob "$sha:template.manifest" 2>/dev/null)" || die_new "template.manifest ausente na raiz do template em $sha"
+  ALLOW=(); LARGE=()
   local line
   while IFS= read -r line; do
     line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
     [[ -z "$line" ]] && continue
-    [[ "$line" != /* && "$line" != *..* ]] || die_new "template.manifest: entrada inválida '$line'"
+    if [[ "$line" == large:* ]]; then
+      line="${line#large:}"; line="${line#"${line%%[![:space:]]*}"}"
+      manifest_entry_ok "$line" && [[ -n "$line" ]] || die_new "template.manifest: entrada inválida 'large: $line'"
+      LARGE+=("$line"); continue
+    fi
+    manifest_entry_ok "$line" || die_new "template.manifest: entrada inválida '$line'"
     ALLOW+=("$line")
   done <<< "$manifest_txt"
   [[ ${#ALLOW[@]} -gt 0 ]] || die_new "template.manifest vazio"
 
   # --- inventário do SHA: deny-list sobre TODOS os caminhos versionados ---
   local tree="$stage/tree"; mkdir -p "$tree"
-  local mode type obj path reason denied=() exported=() skipped=0
+  local mode type obj path reason denied=() exported=() toolarge=() skipped=0 size
   while IFS= read -r -d '' line; do
     mode="${line%% *}"; line="${line#* }"; type="${line%% *}"; line="${line#* }"
     obj="${line%%$'\t'*}"; path="${line#*$'\t'}"
@@ -463,11 +508,20 @@ cmd_new() {
       *) die_new "tipo de objeto inesperado ($type): $path";;
     esac
     if ! allow_match "$path"; then skipped=$((skipped+1)); continue; fi
+    size="$(sgit -C "$src" cat-file -s "$obj")" || die_new "falha ao ler $path"
+    if (( size > MAX_FILE_BYTES )) && ! { [[ ${#LARGE[@]} -gt 0 ]] && allow_match "$path" "${LARGE[@]}"; }; then
+      toolarge+=("$path ($size bytes)"); continue
+    fi
     exported+=("$mode $obj $path")
-  done < <(git -C "$src" ls-tree -r -z --full-tree "$sha")
+  done < <(sgit -C "$src" ls-tree -r -z --full-tree "$sha")
   if [[ ${#denied[@]} -gt 0 ]]; then
     printf 'erro (new): caminhos proibidos VERSIONADOS em %s (segredo commitado deve ser considerado comprometido e rotacionado):\n' "$sha" >&2
     printf '  %s\n' "${denied[@]}" >&2
+    exit 1
+  fi
+  if [[ ${#toolarge[@]} -gt 0 ]]; then
+    printf 'erro (new): arquivos acima de %s bytes não declarados com "large: <padrão>" no template.manifest:\n' "$MAX_FILE_BYTES" >&2
+    printf '  %s\n' "${toolarge[@]}" >&2
     exit 1
   fi
   [[ ${#exported[@]} -gt 0 ]] || die_new "nenhum arquivo do template casou com template.manifest"
@@ -479,10 +533,10 @@ cmd_new() {
     mkdir -p "$tree/$(dirname "$path")"
     case "$mode" in
       100644|100755)
-        git -C "$src" cat-file blob "$obj" > "$tree/$path"
+        sgit -C "$src" cat-file blob "$obj" > "$tree/$path"
         [[ "$mode" == 100755 ]] && chmod 755 "$tree/$path" || chmod 644 "$tree/$path";;
       120000)
-        tgt="$(git -C "$src" cat-file blob "$obj")"
+        tgt="$(sgit -C "$src" cat-file blob "$obj")"
         [[ "$tgt" != /* && "/$tgt/" != */../* ]] || die_new "symlink aponta para fora do projeto: $path -> $tgt"
         ln -s "$tgt" "$tree/$path";;
       *) die_new "modo não suportado ($mode): $path";;
@@ -491,16 +545,14 @@ cmd_new() {
 
   # --- varredura de conteúdo por segredos (não imprime o conteúdo) ---
   local hits
-  hits="$(cd "$tree" && grep -rIlE -e "$SECRET_RE" . 2>/dev/null || true)"
-  [[ -z "$hits" ]] || die_new "possível segredo no conteúdo exportado:"$'\n'"$hits"
-  hits="$(cd "$tree" && grep -rIoE -e "$URL_CRED_RE" . 2>/dev/null | grep -vE -e "$URL_CRED_PLACEHOLDER_RE" | cut -d: -f1 | sort -u || true)"
-  [[ -z "$hits" ]] || die_new "URL com credencial no conteúdo exportado:"$'\n'"$hits"
+  hits="$(scan_secrets "$tree" | LC_ALL=C sort -u)"
+  [[ -z "$hits" ]] || die_new "possível segredo no conteúdo exportado (arquivos; conteúdo não é impresso):"$'\n'"$hits"
 
   # --- MANIFEST determinístico ---
   local repo_label origin
   if [[ $local_src -eq 1 ]]; then
-    origin="$(git -C "$src" config --get remote.origin.url 2>/dev/null || true)"
-    if [[ -n "$origin" ]]; then repo_label="$(sanitize_url "$origin")"; else repo_label="local:$(basename "$src")"; fi
+    origin="$(sgit -C "$top" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ -n "$origin" ]]; then repo_label="$(sanitize_url "$origin")"; else repo_label="local:$(basename "$top")"; fi
   else repo_label="$(sanitize_url "$tpl")"; fi
   json_str_ok "$repo_label" || repo_label="local"
   local mf="$tree/.template-manifest.json" first=1 h
@@ -538,8 +590,8 @@ Template-SHA: $sha" || die_new "commit inicial falhou"
 
   # --- publicação atômica ---
   if [[ -d "$dest" ]]; then rmdir "$dest" || die_new "destino deixou de estar vazio: $dest"; fi
-  mv "$tree" "$dest" || die_new "falha ao mover para $dest"
-  rm -rf -- "$stage"; trap - EXIT
+  mv -T "$tree" "$dest" || die_new "falha ao mover para $dest"
+  rm -rf -- "$stage"; CLEANUP_DIR=""
   echo "projeto criado em $dest a partir de $repo_label @ $sha (${#exported[@]} arquivos; manifest: .template-manifest.json)"
   echo "próximo passo: rode o setup do template (gera segredos locais) e depois: jarvis add $dest"
 }
