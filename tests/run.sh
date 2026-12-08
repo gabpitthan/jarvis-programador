@@ -863,6 +863,20 @@ t_J37_state_git_ignorado_no_projeto() {
   tgit -C "$T/p" add -A; if tgit -C "$T/p" diff --cached --name-only | grep -q 'state/'; then fail_msg "state/ entrou no índice"; fi
 }
 
+# OBS: o boot exige o conjunto mínimo {81, 80, 159, 77, 139}; MUTAÇÃO: remover qualquer um reprova
+t_S22_boot_mutacao_secoes_minimas() {
+  local n
+  for n in 80 81 159 77 139; do
+    rm -rf "$T/mut"; cp -a "$T/j/engineering-os" "$T/mut"
+    # remove a seção inteira do BOOT, mantendo o ponteiro §N no mapa
+    N="$n" awk 'BEGIN{n=ENVIRON["N"]} $0 ~ "^# "n"\\. "{skip=1; next} skip && /^# /{skip=0} !skip{print}' "$T/j/engineering-os/JARVIS_BOOT.md" > "$T/mut/JARVIS_BOOT.md"
+    grep -q "^# $n\. " "$T/mut/JARVIS_BOOT.md" && { fail_msg "mutação de §$n não aplicada"; return 1; }
+    grep -q "§$n" "$T/mut/JARVIS_BOOT.md" || { fail_msg "ponteiro §$n sumiu (mutação errada)"; return 1; }
+    if python3 -I "$ROOT/tests/check_policy.py" boot "$T/mut" >"$T/out" 2>&1; then fail_msg "check boot passou sem §$n: $(tail -2 "$T/out")"; return 1; fi
+  done
+  python3 -I "$ROOT/tests/check_policy.py" boot "$T/j/engineering-os" >"$T/out" 2>&1 || fail_msg "original reprovado: $(cat "$T/out")"
+}
+
 # ---------------------------------------------------------------- runner
 main() {
   local filters=("$@") fns fn id ok n=0 r
