@@ -6,6 +6,7 @@
     check_policy.py fix-index <engineering-os-dir> reescreve as faixas de linha do Index a partir da Spec
     check_policy.py boot   <engineering-os-dir>   JARVIS_BOOT.md traz a §81 integral (cópia fiel da Spec),
                                                   só seções fiéis à Spec, e um ponteiro §N para cada seção do Core
+    check_policy.py mission-lint <MISSION.md>     acusa segredo persistido (mesmos padrões do jarvis new); não imprime valores
 
 Saída 0 = PASS; 1 = FAIL (com a lista de divergências).
 """
@@ -127,10 +128,47 @@ def cmd_boot(eos):
     return 1 if errors else 0
 
 
+SECRET_STRONG = re.compile(r"-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}"
+                           r"|xox[baprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}")
+URL_CRED = re.compile(r"[a-z][a-z0-9+.-]*://[^/:@\s]*:([^@/\s]+)@")
+# em MISSION.md o pedido vem citado/listado: aceita prefixo markdown (>, -, *, `) e atribuição no meio da frase
+KEY_ASSIGN = re.compile(r"(?:^|[\s>`'\"(*-])(export\s+)?[A-Z0-9_]*(SECRET|PASSWORD|PASSWD|PRIVATE_KEY|VAPID_PRIVATE|API_KEY|TOKEN)[A-Z0-9_]*\s*=(\S*)")
+PLACEHOLDER = re.compile(r"^(|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^<>]*>|\[REDACTED(:[^\]]*)?\]|change[_-]?me|password|senha|secret|example|placeholder"
+                         r"|x{3,}|\*{3,}|your[_-][a-z0-9_-]*|replace[_-][a-z0-9_-]*)$", re.I)
+
+
+def is_ph(v):
+    v = v.strip().strip("\"'")
+    return bool(PLACEHOLDER.match(v)) or (v.startswith("${") and v.endswith("}"))
+
+
+def cmd_mission_lint(path):
+    bad = []
+    for n, l in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = SECRET_STRONG.search(l)
+        if m:
+            bad.append((n, "token/chave privada"))
+            continue
+        if any(not is_ph(u.group(1)) for u in URL_CRED.finditer(l)):
+            bad.append((n, "URL com senha"))
+            continue
+        for k in KEY_ASSIGN.finditer(l):
+            v = k.group(3).split("#")[0].strip().rstrip(".,;)`")
+            if len(v.strip("\"'")) >= 8 and not is_ph(v):
+                bad.append((n, "CHAVE=valor sensível"))
+                break
+    for n, kind in bad:
+        print(f"FAIL: {path}:{n}: {kind} (valor não impresso; troque por [REDACTED:<tipo>] ou ${{VAR}}; §346)")
+    print(f"mission-lint: {len(bad)} achado(s)")
+    return 1 if bad else 0
+
+
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("index", "parity", "fix-index", "boot"):
+    if len(argv) != 3 or argv[1] not in ("index", "parity", "fix-index", "boot", "mission-lint"):
         print(__doc__)
         return 2
+    if argv[1] == "mission-lint":
+        return cmd_mission_lint(argv[2])
     eos = Path(argv[2])
     if argv[1] == "index":
         return cmd_index(eos)
