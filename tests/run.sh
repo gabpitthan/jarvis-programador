@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${JARVIS_UNDER_TEST:-$ROOT}"
 TOOLS=(bash sh env cat mkdir touch awk sed grep readlink dirname basename cp mv rm ln
        date pwd column printf tr head tail ls mktemp chmod sort git sha256sum find wc
-       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee)
+       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee sleep)
 HOST_STRINGS='usekonnex|claudeuser|git-credentials-konnex|whitelabel|whaticket|konnex|/root/'
 
 PASS=0; FAIL=0; SKIP=0; FAILED=(); SKIPPED=()
@@ -417,6 +417,205 @@ t_S12_modulos_banco_e_seguranca() {
   local db="$T/j/engineering-os/modules/database.md" sec="$T/j/engineering-os/modules/security.md"
   assert_grep "$db" "DATABASE_URL" && assert_grep "$db" "PGHOST" && assert_grep "$db" "migrator" \
     && assert_grep "$sec" "tenant"
+}
+
+# ---------------------------------------------------------------- N7F: achados da revisão N7R
+# J21/J22 (H1): symlinks dentro de .engineering não podem redirecionar escritas
+t_J21_engineering_symlink_recusado() {
+  local before after
+  before="$(cd "$T/j" && find . -path ./profiles -prune -o -print | sort)"
+  mkdir -p "$T/p"; ln -s "$T/j/engineering-os" "$T/p/.engineering"
+  run_j add "$T/p"; assert_rc_ne0 || return 1
+  after="$(cd "$T/j" && find . -path ./profiles -prune -o -print | sort)"
+  [[ "$before" == "$after" ]] || fail_msg "escreveu no Jarvis: $(diff <(echo "$before") <(echo "$after") | head -5)" || return 1
+  [[ ! -s "$T/ws/projects" ]] || fail_msg "registrou: $(cat "$T/ws/projects")"
+}
+t_J22_state_symlink_recusado() {
+  local x
+  for x in state state/instances state/board .gitignore jarvis.lock; do
+    cleanup_sandbox; new_sandbox
+    mkdir -p "$T/p/.engineering/state" "$T/fora"
+    [[ "$x" == state ]] && rmdir "$T/p/.engineering/state"
+    ln -s "$T/fora" "$T/p/.engineering/$x"
+    run_j add "$T/p"; assert_rc_ne0 || { fail_msg "caso $x"; return 1; }
+    [[ -z "$(ls -A "$T/fora")" ]] || fail_msg "escreveu fora do projeto via $x: $(ls -A "$T/fora")" || return 1
+  done
+}
+# J23/J24 (M1): marcadores no meio da linha não são bloco; bloco indentado é atualizado
+t_J23_marcador_no_meio_da_linha_nao_e_bloco() {
+  stub_cli claude; mkdir -p "$T/p"
+  printf '# Projeto\nDocs: o bloco vai de `<!-- JARVIS:BEGIN ...` até `<!-- JARVIS:END -->`.\n' > "$T/p/CLAUDE.md"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  assert_grep "$T/p/CLAUDE.md" "Docs: o bloco vai de" || return 1
+  [[ "$(grep -c '^<!-- JARVIS:BEGIN' "$T/p/CLAUDE.md")" -eq 1 ]] || fail_msg "bloco gerenciado ausente/duplicado" || return 1
+  assert_grep "$T/p/CLAUDE.md" "# JARVIS BOOT"
+}
+t_J24_bloco_indentado_e_atualizado() {
+  stub_cli claude; mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  sed -i 's/^<!-- JARVIS/  <!-- JARVIS/' "$T/p/CLAUDE.md"
+  run_j profile new lite; assert_rc 0 || return 1
+  run_j add "$T/p" --profile lite; assert_rc 0 || return 1
+  assert_grep "$T/p/CLAUDE.md" "profile=lite" || return 1
+  [[ "$(grep -c 'JARVIS:BEGIN' "$T/p/CLAUDE.md")" -eq 1 ]] || fail_msg "blocos: $(grep -c 'JARVIS:BEGIN' "$T/p/CLAUDE.md")"
+}
+# J25 (M2): interrupção no meio do add não deixa lixo versionável e o add seguinte limpa
+t_J25_interrupcao_sem_lixo_versionavel() {
+  stub_cli claude
+  local real_ln sig got; real_ln="$(readlink -f "$T/bin/ln")"
+  for sig in KILL TERM; do
+    rm -rf "$T/p"; mkdir -p "$T/p"; tgit -C "$T/p" init -q
+    rm -f "$T/bin/ln"
+    printf '#!/bin/sh\ncase "$*" in *".engineering/jarvis"*) kill -%s $PPID; sleep 1; exit 1;; esac\nexec %s "$@"\n' "$sig" "$real_ln" > "$T/bin/ln"
+    chmod +x "$T/bin/ln"
+    run_j add "$T/p"; assert_rc_ne0 || { fail_msg "$sig: add não foi interrompido"; return 1; }
+    got="$(tgit -C "$T/p" status --porcelain --untracked-files=all | sed 's/^?? //' | LC_ALL=C sort | tr '\n' ' ')"
+    [[ -z "$got" || "$got" == ".engineering/.gitignore " ]] || fail_msg "$sig: lixo versionável após interrupção: $got" || return 1
+    rm -f "$T/bin/ln"; ln -s "$real_ln" "$T/bin/ln"
+    run_j add "$T/p"; assert_rc 0 || return 1
+    got="$(tgit -C "$T/p" status --porcelain --untracked-files=all | sed 's/^?? //' | LC_ALL=C sort | tr '\n' ' ')"
+    [[ "$got" == ".engineering/.gitignore .engineering/jarvis.lock CLAUDE.md " ]] || fail_msg "$sig: após novo add: $got" || return 1
+    [[ -z "$(find "$T/p" -name '.jarvis-add.*')" ]] || fail_msg "$sig: workdir não limpo: $(find "$T/p" -name '.jarvis-add.*')" || return 1
+  done
+}
+# J26 (M5): nomes que sanitizam igual não podem dividir sessão tmux
+t_J26_sessoes_tmux_distintas() {
+  stub_cli claude; mkdir -p "$T/p1/a.b" "$T/p2/a_b"
+  run_j add "$T/p1/a.b"; assert_rc 0 || return 1
+  run_j add "$T/p2/a_b"; assert_rc 0 || return 1
+  run_j up a.b claude; assert_rc 0 || return 1
+  run_j up a_b claude; assert_rc 0 || return 1
+  local s1 s2
+  s1="$(grep '^new-session' "$T/tmux.log" | sed -n 1p | awk '{print $4}')"
+  s2="$(grep '^new-session' "$T/tmux.log" | sed -n 2p | awk '{print $4}')"
+  [[ -n "$s1" && -n "$s2" && "$s1" != "$s2" ]] || fail_msg "sessões iguais: '$s1' '$s2'" || return 1
+  [[ "$s1$s2" != *.* ]] || fail_msg "nome com ponto: $s1 $s2"
+}
+# J27 (M6): dois add concorrentes com o mesmo nome: exatamente um vence
+t_J27_add_concorrente_mesmo_nome() {
+  mkdir -p "$T/x1/app" "$T/x2/app"
+  local k r1 r2 p1 p2 lines
+  for k in 1 2 3 4; do
+    rm -rf "$T/ws" "$T/x1/app/.engineering" "$T/x2/app/.engineering" "$T/x1/app/CLAUDE.md" "$T/x2/app/CLAUDE.md"
+    env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 bash "$T/j/workspace/jarvis" add "$T/x1/app" >/dev/null 2>&1 & p1=$!
+    env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 bash "$T/j/workspace/jarvis" add "$T/x2/app" >/dev/null 2>&1 & p2=$!
+    wait $p1; r1=$?; wait $p2; r2=$?
+    lines="$(grep -c '^app|' "$T/ws/projects" 2>/dev/null)"
+    [[ $(( (r1==0) + (r2==0) )) -eq 1 ]] || fail_msg "rodada $k: rc=$r1/$r2 (esperava exatamente um sucesso)" || return 1
+    [[ "$lines" -eq 1 ]] || fail_msg "rodada $k: $lines linhas app" || return 1
+    if [[ $r1 -eq 0 ]]; then assert_reg "app|$T/x1/app|producao" || return 1; assert_nofile "$T/x2/app/.engineering" || return 1
+    else assert_reg "app|$T/x2/app|producao" || return 1; assert_nofile "$T/x1/app/.engineering" || return 1; fi
+  done
+}
+# J28 (L1): sem flock não há lock: falha em vez de seguir sem proteção
+t_J28_sem_flock_falha() {
+  rm -f "$T/bin/flock"; mkdir -p "$T/p"; run_j add "$T/p"
+  assert_rc_ne0 && assert_grep "$T/err" "flock" && assert_nofile "$T/p/.engineering"
+}
+# J29 (N4): `--` encerra opções (diretório que começa com '-')
+t_J29_fim_de_opcoes() {
+  stub_cli claude; mkdir -p "$T/-x"; cd "$T" || return 1
+  run_j add --name dx -- -x; assert_rc 0 && assert_file "$T/-x/CLAUDE.md"
+}
+# G14 (H2): estado/política Jarvis aninhados em subprojeto abortam
+t_G14_estado_aninhado_aborta() {
+  local f
+  for f in apps/web/.engineering/state/instances/x/notes.md apps/web/.engineering/jarvis/JARVIS_CORE.md apps/api/.engineering/jarvis.anterior-1/x.md; do
+    cleanup_sandbox; new_sandbox
+    make_template "$T/tpl"; printf 'apps/\n' >> "$T/tpl/template.manifest"
+    mkdir -p "$T/tpl/$(dirname "$f")"; printf 'x\n' > "$T/tpl/$f"
+    tgit -C "$T/tpl" add -f -A && tgit -C "$T/tpl" commit -q -m aninhado
+    run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+    assert_new_refused || { fail_msg "caso $f"; return 1; }
+    assert_nofile "$T/out1" || return 1
+  done
+}
+# G15/G16 (H3): segredo em binário aborta; arquivo acima do limite só se declarado
+t_G15_segredo_em_binario_aborta() {
+  local k
+  for k in pem akia; do
+    cleanup_sandbox; new_sandbox; make_template "$T/tpl"
+    { printf '\x89PNG\x00\x01\x02\x00junk\n'
+      if [[ $k == pem ]]; then printf -- '-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n'
+      else printf 'AKIAABCDEFGHIJKLMNOP\x00\n'; fi; } > "$T/tpl/src/logo.png"
+    tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m bin
+    run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+    assert_new_refused || { fail_msg "caso $k"; return 1; }
+    assert_nofile "$T/out1" || return 1
+  done
+}
+t_G16_arquivo_grande_exige_declaracao() {
+  make_template "$T/tpl"; head -c 6000000 /dev/zero > "$T/tpl/src/big.bin"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m big
+  run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_new_refused || return 1; assert_nofile "$T/out1" || return 1; assert_grep "$T/err" "src/big.bin" || return 1
+  printf 'large: src/big.bin\n' >> "$T/tpl/template.manifest"; tgit -C "$T/tpl" commit -qam large
+  run_j new "$T/out2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_rc 0 && assert_file "$T/out2/src/big.bin"
+}
+# G17 (M3): nenhum código do template roda durante a geração (fsmonitor, filtros, hooks)
+t_G17_template_nao_executa_codigo() {
+  make_template "$T/tpl"
+  printf '* filter=evil\n' > "$T/tpl/.gitattributes"; printf '.gitattributes\n' >> "$T/tpl/template.manifest"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m attrs
+  local pw="$T/PWNED"
+  tgit -C "$T/tpl" config core.fsmonitor "touch $pw.fsmonitor; false"
+  tgit -C "$T/tpl" config filter.evil.clean "touch $pw.clean; cat"
+  tgit -C "$T/tpl" config filter.evil.smudge "touch $pw.smudge; cat"
+  tgit -C "$T/tpl" config filter.evil.process "touch $pw.process"
+  mkdir -p "$T/tpl/.git/hooks"; printf '#!/bin/sh\ntouch %s.hook\n' "$pw" > "$T/tpl/.git/hooks/post-checkout"; chmod +x "$T/tpl/.git/hooks/post-checkout"
+  sleep 1; touch "$T/tpl/README.md" "$T/tpl/src/app.js"
+  run_j new "$T/o1" --template "$T/tpl"
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tgit -C "$T/tpl" -c core.fsmonitor=false rev-parse HEAD)"
+  local hits; hits="$(ls "$T" | grep PWNED || true)"
+  [[ -z "$hits" ]] || fail_msg "código do template executou: $hits" || return 1
+  assert_file "$T/o2/README.md"
+}
+# G18/G19 (M4): credenciais que escapavam abortam; placeholders continuam aceitos
+t_G18_credenciais_reais_abortam() {
+  local c
+  for c in 'DATABASE_URL=postgres://admin:changeme_Xq@db/app' 'REDIS_URL=redis://:hunter2hunter2@cache:6379' \
+           'VAPID_PRIVATE_KEY=Xk3jd9sLq0pWzR7vTn2aB5cE8fG1hJ4kL6mN9oP2qR4' \
+           'JWT_SECRET=4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a' \
+           'STRIPE_KEY=sk_test_51HxYzABCDEFGHIJKLMNOPQRSTUV' 'SESSION_SECRET="s3cr3t-valor-real-123456"'; do
+    cleanup_sandbox; new_sandbox; make_template "$T/tpl"
+    printf '%s\n' "$c" > "$T/tpl/src/config.txt"; tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m c
+    run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+    assert_new_refused || { fail_msg "passou: $c"; return 1; }
+    assert_nofile "$T/out1" || return 1
+    assert_nogrep "$T/err" "hunter2" || return 1
+  done
+}
+t_G19_placeholders_aceitos() {
+  make_template "$T/tpl"
+  printf '%s\n' 'JWT_SECRET=CHANGE_ME' 'VAPID_PRIVATE_KEY=' 'SESSION_SECRET=""' 'API_SECRET=<gerado-no-setup>' \
+    'DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@127.0.0.1/app' 'X=postgres://user:<senha>@localhost/app' \
+    'Y=postgres://app:password@localhost/app' 'Z=postgres://app:changeme@localhost/app' > "$T/tpl/src/example.env.txt"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m ex
+  run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_rc 0 && assert_file "$T/out1/src/example.env.txt"
+}
+# G20 (L2): staging órfão de execução morta é removido
+t_G20_staging_orfao_removido() {
+  make_template "$T/tpl"; local dead; sh -c 'exit 0' & dead=$!; wait $dead
+  mkdir -p "$T/.jarvis-new.$dead.stale1/x"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"; assert_rc 0 || return 1
+  assert_nofile "$T/.jarvis-new.$dead.stale1"
+}
+# G21 (L3): template remoto aceita tag em --ref, como o local
+t_G21_ref_tag_em_template_remoto() {
+  make_template "$T/tpl"; local s1; s1="$(tpl_sha "$T/tpl")"; tgit -C "$T/tpl" tag v1
+  printf 'v2\n' >> "$T/tpl/README.md"; tgit -C "$T/tpl" commit -qam v2
+  run_j new "$T/o1" --template "file://$T/tpl" --ref v1; assert_rc 0 || return 1
+  assert_grep "$T/o1/.template-manifest.json" "\"template_sha\": \"$s1\""
+}
+# G22 (N1): '..' só é proibido como componente
+t_G22_manifest_ponto_ponto_so_como_componente() {
+  make_template "$T/tpl"; printf 'x\n' > "$T/tpl/docs/foo..bar.md"; printf 'docs/foo..bar.md\n' >> "$T/tpl/template.manifest"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m dd
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"; assert_rc 0 || return 1
+  assert_file "$T/o1/docs/foo..bar.md" || return 1
+  printf 'docs/../x\n' >> "$T/tpl/template.manifest"; tgit -C "$T/tpl" commit -qam bad
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"; assert_new_refused
 }
 
 # ---------------------------------------------------------------- runner
