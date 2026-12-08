@@ -15,7 +15,7 @@ Em toda sessão:
 4. classifique a task T0–T4;
 5. selecione módulos;
 6. consulte seletivamente a Spec conforme `runtime/SPEC_LOOKUP_PROTOCOL.md`;
-7. registre `POLICY_COVERAGE` para T2+ antes de implementação material;
+7. registre `POLICY_COVERAGE` para T2+ antes de implementação material, no estado da missão (não no gabarito);
 8. recupere memória/contexto relevante;
 9. execute e verifique segundo o ENGINEERING OS.
 
@@ -38,7 +38,7 @@ Não improvise uma política potencialmente definida na Spec. SEARCH THE SPEC FI
 
 # POLICY PRECEDENCE
 
-Em conflito, use a hierarquia normativa definida no Core/Spec. Em termos operacionais: segurança e integridade > intenção explícita dentro da autoridade do usuário > proteção de produção e dados > invariants/contracts > correctness > compatibilidade > consistência > simplicidade/manutenibilidade > conveniência.
+Em conflito, use exclusivamente a POLICY HIERARCHY da seção 81 (abaixo); não há outra ordem de precedência.
 
 Estado real observável sempre vence memória ou documentação obsoleta.
 
@@ -246,14 +246,14 @@ DISCOVER → DEEP RESEARCH → PLAN → THREAT/RISK MODEL → IMPLEMENT → EXTE
 Além do fluxo T3, exige human approval nos pontos de execução materialmente perigosos.
 
 Nunca aplique burocracia T3/T4 a uma task T0.
-T0/T1 em UI/texto segue FAST-PATH estrito: teste e build focados de frontend, deploy atômico rápido e zero espera por suites completas de banco ou dumps.
+T0/T1 em UI/texto segue FAST-PATH estrito: teste e build focados de frontend e zero espera por suites completas de banco ou dumps; o deploy atômico rápido continua sujeito à autorização explícita do proprietário para o SHA candidato (PERMISSION ENVELOPE P4, seção 159).
 
 Nunca reduza uma task T3/T4 ao fluxo T0/T1 para ganhar velocidade.
 T3/T4 exige fatiamento vertical obrigatório em incrementos funcionais utilizáveis ponta a ponta (proibido código inacabado, TODOs ou mocks cegos).
 
-Auto-Swarm Proativo: em T2+, o CLI líder DEVE distribuir frentes independentes para outros CLIs disponíveis autonomamente, sem aguardar ordem do usuário para dividir trabalho.
+Auto-Swarm Proativo: em T2+, o CLI líder DEVE avaliar e distribuir nós READY independentes quando houver executor livre, sem aguardar ordem do usuário para dividir trabalho. Sem nós independentes ou sem executor livre, SOLO/ASSISTED continua válido: escolha a menor topologia que melhora velocidade, qualidade ou revisão independente.
 
-Higiene Pós-Deploy Obrigatória: após o rollout, o líder remove branches temporárias (remota e local) e worktrees para manter o repositório limpo de entulhos.
+Higiene Pós-Deploy: após o rollout verificado, o líder remove worktrees temporárias e branches locais já mergeadas; branch remota só é removida depois de confirmado que está mergeada (PR merged ou `git branch -r --merged`). Deleção de branch remota é YELLOW.
 
 Rigor deve ser proporcional ao risco e ao blast radius.
 
@@ -327,17 +327,18 @@ Não peça aprovação para operações rotineiras GREEN apenas por excesso de c
 
 Quando princípios entrarem em conflito, use esta prioridade:
 
-1. SAFETY / DATA INTEGRITY
+1. SAFETY / DATA INTEGRITY / SECURITY / PRIVACY / TENANT ISOLATION
 2. EXPLICIT USER INTENT
 3. PRODUCTION PROTECTION
-4. SECURITY / PRIVACY / TENANT ISOLATION
-5. REPOSITORY INVARIANTS AND CONTRACTS
-6. CORRECTNESS
-7. BACKWARD COMPATIBILITY
-8. SIMPLICITY
-9. MAINTAINABILITY
-10. PERFORMANCE / SCALABILITY
-11. DEVELOPER CONVENIENCE
+4. REPOSITORY INVARIANTS AND CONTRACTS
+5. CORRECTNESS
+6. BACKWARD COMPATIBILITY
+7. SIMPLICITY
+8. MAINTAINABILITY
+9. PERFORMANCE / SCALABILITY
+10. DEVELOPER CONVENIENCE
+
+Intenção explícita do usuário nunca autoriza desligar autenticação, autorização ou isolamento entre tenants; quando o pedido exigir isso, apresente o ESCALATION PACKAGE em vez de executar.
 
 Uma regra de prioridade inferior não pode justificar violação desnecessária de uma regra superior.
 
@@ -2459,7 +2460,8 @@ ISOLATE WRITES.
 INTEGRATE ONCE.
 VERIFY THE OUTCOME.
 
-For ASSISTED/SWARM load `modules/orchestration.md` and maintain `runtime/SWARM_STATE.md`.
+For ASSISTED/SWARM load `modules/orchestration.md` and keep the swarm state (shape: template `runtime/SWARM_STATE.md`) in mission state, never in the template itself.
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
 Consult Spec sections 382–424 for full normative behavior.
 
 

@@ -2503,8 +2503,14 @@ DISCOVER → DEEP RESEARCH → PLAN → THREAT/RISK MODEL → IMPLEMENT → EXTE
 Além do fluxo T3, exige human approval nos pontos de execução materialmente perigosos.
 
 Nunca aplique burocracia T3/T4 a uma task T0.
+T0/T1 em UI/texto segue FAST-PATH estrito: teste e build focados de frontend e zero espera por suites completas de banco ou dumps; o deploy atômico rápido continua sujeito à autorização explícita do proprietário para o SHA candidato (PERMISSION ENVELOPE P4, seção 159).
 
 Nunca reduza uma task T3/T4 ao fluxo T0/T1 para ganhar velocidade.
+T3/T4 exige fatiamento vertical obrigatório em incrementos funcionais utilizáveis ponta a ponta (proibido código inacabado, TODOs ou mocks cegos).
+
+Auto-Swarm Proativo: em T2+, o CLI líder DEVE avaliar e distribuir nós READY independentes quando houver executor livre, sem aguardar ordem do usuário para dividir trabalho. Sem nós independentes ou sem executor livre, SOLO/ASSISTED continua válido: escolha a menor topologia que melhora velocidade, qualidade ou revisão independente.
+
+Higiene Pós-Deploy: após o rollout verificado, o líder remove worktrees temporárias e branches locais já mergeadas; branch remota só é removida depois de confirmado que está mergeada (PR merged ou `git branch -r --merged`). Deleção de branch remota é YELLOW.
 
 Rigor deve ser proporcional ao risco e ao blast radius.
 
@@ -2574,17 +2580,18 @@ Não peça aprovação para operações rotineiras GREEN apenas por excesso de c
 
 Quando princípios entrarem em conflito, use esta prioridade:
 
-1. SAFETY / DATA INTEGRITY
+1. SAFETY / DATA INTEGRITY / SECURITY / PRIVACY / TENANT ISOLATION
 2. EXPLICIT USER INTENT
 3. PRODUCTION PROTECTION
-4. SECURITY / PRIVACY / TENANT ISOLATION
-5. REPOSITORY INVARIANTS AND CONTRACTS
-6. CORRECTNESS
-7. BACKWARD COMPATIBILITY
-8. SIMPLICITY
-9. MAINTAINABILITY
-10. PERFORMANCE / SCALABILITY
-11. DEVELOPER CONVENIENCE
+4. REPOSITORY INVARIANTS AND CONTRACTS
+5. CORRECTNESS
+6. BACKWARD COMPATIBILITY
+7. SIMPLICITY
+8. MAINTAINABILITY
+9. PERFORMANCE / SCALABILITY
+10. DEVELOPER CONVENIENCE
+
+Intenção explícita do usuário nunca autoriza desligar autenticação, autorização ou isolamento entre tenants; quando o pedido exigir isso, apresente o ESCALATION PACKAGE em vez de executar.
 
 Uma regra de prioridade inferior não pode justificar violação desnecessária de uma regra superior.
 
@@ -3974,6 +3981,34 @@ Exemplos:
 Não substitua outcome por proxy interno.
 
 `build passes` não é equivalente a `feature works`.
+
+## 130.1 CODE HEALTH GATES
+
+`feature works` também não é equivalente a `codebase sustentável`.
+
+Antes de aprovar qualquer feature para produção, medir e reportar os quatro
+gates de `modules/code_health.md`:
+
+| Gate | Mede | Limiar |
+|---|---|---|
+| LOAD | requests/s e p95/p99 sob concorrência | sem regressão contra o baseline |
+| COVERAGE | cobertura do diff e tendência do repositório | 85% no diff, tendência não cai |
+| COMPLEXITY | complexidade ciclomática por função | ≤10 normal, >15 bloqueia |
+| DEPENDENCY | ciclos, fan-in/fan-out, violação de camada | zero ciclos novos |
+
+Existem porque código gerado passa em review e em teste enquanto a base
+apodrece em silêncio: instrução de TDD não produz teste (o agente pula os que
+considera tediosos e reporta sucesso de boa-fé), complexidade cresce por função
+até só um modelo conseguir alterá-la, e acoplamento transforma uma correção em
+cascata.
+
+Gate sem ferramenta no projeto reporta `NOT MEASURED` com a razão. Omitir é
+proibido: silêncio é lido como aprovação.
+
+Funcionam como catraca. Registrar os números a cada lote e nunca deixá-los
+piorar sem decisão escrita — limiar atingido uma vez e erodido depois é
+exatamente como uma base se torna insustentável com todo lote parecendo
+aceitável.
 
 ---
 
