@@ -961,39 +961,149 @@ t_S19_retomada_sem_recencia() {
   # nenhum arquivo da política ainda manda retomar a mais recente
   if grep -rn "mais recente com STATUS" "$T/j/engineering-os" "$T/j/CLAUDE.md" "$T/j/workspace/jarvis"; then fail_msg "regra de recência ainda presente"; return 1; fi
 }
+# H2-bis: OWNER é a identidade da missão; o EXECUTOR (INSTANCE) tem lease = registro de sessão em state/sessions/
+pid_start() { sed 's/^.*) //' "/proc/$1/stat" | awk '{print $20}'; }   # campo 22 de /proc/<pid>/stat
+session_rec() {  # $1=proj $2=instância $3=pid $4=start $5=host $6=ended_at(opcional)
+  mkdir -p "$1/.engineering/state/sessions"
+  printf 'INSTANCE=%s\nCLI=claude\nPID=%s\nPID_START=%s\nHOST=%s\nSTARTED_AT=2026-12-08T09:00:00Z\nENDED_AT=%s\n' "$2" "$3" "$4" "$5" "${6:-}" \
+    > "$1/.engineering/state/sessions/$2.env"
+}
+live_proc() { sleep 300 & LIVE_PID=$!; LIVE_START="$(pid_start "$LIVE_PID")"; }
+dead_proc() { sh -c 'exit 0' & DEAD_PID=$!; wait "$DEAD_PID"; }
+HOSTN="$(uname -n)"
 t_J33_missions_dono_ativo_alheio_nao_e_retomado() {
-  mkdir -p "$T/p"
-  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T09:00:00Z
-  mission "$T/p" codex-b 'codex@p' ACTIVE 2026-12-08T11:55:00Z   # B mais recente, dono ativo
-  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; assert_rc 0 || return 1
-  grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "A não é candidata: $(cat "$T/out")" || return 1
-  if grep -qE '^RESUME codex-b ' "$T/out"; then fail_msg "B (outro dono, ativo) virou candidata"; return 1; fi
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T09:00:00Z; session_rec "$T/p" claude-a "$DEAD_PID" 1 "$HOSTN"
+  mission "$T/p" codex-b 'codex@p' ACTIVE 2026-12-08T11:55:00Z   # B mais recente, de outro dono
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-z --now "$NOW"; assert_rc 0 || return 1
+  grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "A (executor morto) não é candidata: $(cat "$T/out")" || return 1
+  if grep -qE '^(RESUME|CLAIMABLE) codex-b ' "$T/out"; then fail_msg "B (outro dono, liveness desconhecida) virou candidata"; return 1; fi
   grep -qE '^ASK codex-b ' "$T/out" || fail_msg "B não listada para pergunta"
 }
 t_J34_missions_paused_e_blocked_nao_sao_assumidas() {
-  mkdir -p "$T/p"
-  mission "$T/p" claude-a 'claude@p' PAUSED 2026-12-08T11:59:00Z
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' PAUSED 2026-12-08T11:59:00Z; session_rec "$T/p" claude-a "$DEAD_PID" 1 "$HOSTN" 2026-12-08T11:59:30Z
   mission "$T/p" codex-b 'codex@p' BLOCKED 2026-12-08T11:59:00Z
   mission "$T/p" codex-c 'codex@p' CANCELLED 2026-12-08T11:59:00Z
-  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; [[ "$RC" -eq 1 ]] || fail_msg "esperava exit 1 (nenhuma candidata), veio $RC" || return 1
-  if grep -q '^RESUME' "$T/out"; then fail_msg "pausada/bloqueada/cancelada virou candidata: $(cat "$T/out")"; return 1; fi
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-z --now "$NOW"; [[ "$RC" -eq 1 ]] || fail_msg "esperava exit 1 (nenhuma candidata), veio $RC" || return 1
+  if grep -qE '^(RESUME|CLAIMABLE)' "$T/out"; then fail_msg "pausada/bloqueada/cancelada virou candidata: $(cat "$T/out")"; return 1; fi
   grep -qE '^ASK claude-a .*PAUSED' "$T/out" || fail_msg "PAUSED própria deve ser listada para perguntar: $(cat "$T/out")"
 }
-t_J35_missions_handoff_e_claim_de_obsoleta() {
-  mkdir -p "$T/p"
+t_J35_missions_handoff_e_dono_alheio_morto() {
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-h 'claude@p' HANDOFF 2026-12-08T11:59:00Z
   mission "$T/p" codex-h 'codex@p' HANDOFF 2026-12-08T11:59:00Z
-  mission "$T/p" codex-old 'codex@p' ACTIVE 2026-12-08T08:00:00Z   # parada há 4 h
-  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; assert_rc 0 || return 1
-  grep -qE '^RESUME codex-h ' "$T/out" || fail_msg "HANDOFF não é candidata" || return 1
-  if grep -qE '^RESUME codex-old ' "$T/out"; then fail_msg "obsoleta alheia assumida sem pedido do usuário"; return 1; fi
-  grep -qE '^CLAIMABLE codex-old ' "$T/out" || fail_msg "obsoleta alheia deve ser CLAIMABLE (só com pedido do usuário): $(cat "$T/out")"
+  mission "$T/p" codex-old 'codex@p' ACTIVE 2026-12-08T08:00:00Z; session_rec "$T/p" codex-old "$DEAD_PID" 1 "$HOSTN"
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-z --now "$NOW"; assert_rc 0 || return 1
+  grep -qE '^RESUME claude-h ' "$T/out" || fail_msg "HANDOFF própria não é RESUME: $(cat "$T/out")" || return 1
+  grep -qE '^CLAIMABLE codex-h ' "$T/out" || fail_msg "HANDOFF alheia deve exigir claim explícito: $(cat "$T/out")" || return 1
+  grep -qE '^CLAIMABLE codex-old ' "$T/out" || fail_msg "ACTIVE alheia com executor morto deve ser CLAIMABLE (só com pedido): $(cat "$T/out")" || return 1
+  if grep -qE '^RESUME codex-' "$T/out"; then fail_msg "missão alheia virou RESUME"; fi
 }
 t_J36_missions_mais_de_uma_candidata_pergunta() {
-  mkdir -p "$T/p"
-  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T10:00:00Z
-  mission "$T/p" claude-b 'claude@p' ACTIVE 2026-12-08T11:00:00Z
-  run_j missions "$T/p" --owner 'claude@p' --now "$NOW"; [[ "$RC" -eq 2 ]] || fail_msg "esperava exit 2 (ambíguo), veio $RC: $(cat "$T/out")" || return 1
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T10:00:00Z; session_rec "$T/p" claude-a "$DEAD_PID" 1 "$HOSTN"
+  mission "$T/p" claude-b 'claude@p' ACTIVE 2026-12-08T11:00:00Z; session_rec "$T/p" claude-b x x "$HOSTN" 2026-12-08T11:05:00Z
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-z --now "$NOW"; [[ "$RC" -eq 2 ]] || fail_msg "esperava exit 2 (ambíguo), veio $RC: $(cat "$T/out")" || return 1
   [[ "$(grep -c '^RESUME' "$T/out")" -eq 2 ]] || fail_msg "as duas devem ser listadas"
+}
+t_J39_mesma_conta_executor_vivo_ask() {
+  mkdir -p "$T/p"; live_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T11:59:00Z; session_rec "$T/p" claude-a "$LIVE_PID" "$LIVE_START" "$HOSTN"
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"; local rc=$RC; kill "$LIVE_PID" 2>/dev/null
+  [[ "$rc" -eq 1 ]] || fail_msg "esperava exit 1 (instância viva), veio $rc: $(cat "$T/out")" || return 1
+  grep -qE '^ASK claude-a .*viv' "$T/out" || fail_msg "executor vivo do mesmo OWNER não foi para ASK: $(cat "$T/out")"
+}
+t_J40_parado_mas_vivo_ask() {
+  mkdir -p "$T/p"; live_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T06:00:00Z; session_rec "$T/p" claude-a "$LIVE_PID" "$LIVE_START" "$HOSTN"
+  mission "$T/p" codex-a 'codex@p' ACTIVE 2026-12-08T06:00:00Z; session_rec "$T/p" codex-a "$LIVE_PID" "$LIVE_START" "$HOSTN"
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"; local rc=$RC; kill "$LIVE_PID" 2>/dev/null
+  [[ "$rc" -eq 1 ]] || fail_msg "UPDATED_AT parado não prova morte; esperava exit 1, veio $rc: $(cat "$T/out")" || return 1
+  if grep -qE '^(RESUME|CLAIMABLE)' "$T/out"; then fail_msg "executor vivo e parado virou candidato: $(cat "$T/out")"; fi
+}
+t_J41_executor_morto_resume_sem_pergunta() {
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T11:59:00Z; session_rec "$T/p" claude-a "$DEAD_PID" 1 "$HOSTN"
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"; assert_rc 0 || return 1
+  grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "processo morto não deu RESUME: $(cat "$T/out")" || return 1
+  # sessão encerrada pelo hook (SessionEnd) também prova o fim, mesmo com PID desconhecido
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T11:59:00Z; session_rec "$T/p" claude-a "" "" "$HOSTN" 2026-12-08T11:59:30Z
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"; assert_rc 0 && grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "sessão encerrada não deu RESUME: $(cat "$T/out")"
+}
+t_J42_pid_reutilizado_conta_como_morto() {
+  mkdir -p "$T/p"; live_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T11:59:00Z; session_rec "$T/p" claude-a "$LIVE_PID" 1 "$HOSTN"   # start-time diferente
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"; local rc=$RC; kill "$LIVE_PID" 2>/dev/null
+  [[ "$rc" -eq 0 ]] && grep -qE '^RESUME claude-a ' "$T/out" || fail_msg "PID reutilizado tratado como vivo: rc=$rc $(cat "$T/out")"
+}
+t_J43_liveness_desconhecida_ask() {
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T06:00:00Z                       # sem registro de sessão
+  mission "$T/p" claude-c 'claude@p' ACTIVE 2026-12-08T06:00:00Z; session_rec "$T/p" claude-c "$DEAD_PID" 1 outro-host   # outro host
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-b --now "$NOW"
+  [[ "$RC" -eq 1 ]] || fail_msg "liveness desconhecida deve dar exit 1, veio $RC: $(cat "$T/out")" || return 1
+  grep -qE '^ASK claude-a .*desconhecid' "$T/out" && grep -qE '^ASK claude-c .*desconhecid' "$T/out" || fail_msg "sem ASK conservador: $(cat "$T/out")"
+}
+t_J44_claim_atomico_so_um_vence() {
+  mkdir -p "$T/p"; dead_proc
+  mission "$T/p" claude-a 'claude@p' ACTIVE 2026-12-08T11:00:00Z; session_rec "$T/p" claude-a "$DEAD_PID" 1 "$HOSTN"
+  local i pids=()
+  for i in b c d e; do
+    ( env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 bash "$T/j/workspace/jarvis" missions "$T/p" \
+        --owner 'claude@p' --instance "claude-$i" --claim claude-a --reason "teste de corrida" >"$T/claim.$i.out" 2>&1; echo $? > "$T/claim.$i.rc" ) &
+    pids+=($!)
+  done
+  wait "${pids[@]}"
+  local wins=0 winner=""
+  for i in b c d e; do [[ "$(cat "$T/claim.$i.rc")" == 0 ]] && { wins=$((wins+1)); winner="claude-$i"; }; done
+  [[ "$wins" -eq 1 ]] || fail_msg "esperava 1 vencedor, houve $wins: $(head -n2 "$T"/claim.*.out)" || return 1
+  local m="$T/p/.engineering/state/instances/claude-a/MISSION.md"
+  grep -qx "INSTANCE: $winner" "$m" && grep -qx "CLAIMED_BY: $winner" "$m" && grep -q '^CLAIMED_AT: 20' "$m" \
+    && grep -qx 'CLAIM_REASON: teste de corrida' "$m" || fail_msg "MISSION não registrou o claim de $winner: $(head -12 "$m")"
+}
+t_J45_hook_de_sessao_registra_e_encerra() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1; live_proc
+  printf '{"session_id":"abcdef1234567890","cwd":"%s","hook_event_name":"SessionStart"}' "$T/p" > "$T/hook.json"
+  env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 bash "$T/j/workspace/jarvis" session start --cli claude --pid "$LIVE_PID" \
+    < "$T/hook.json" > "$T/out" 2>"$T/err"; local rc=$?
+  [[ "$rc" -eq 0 ]] || { kill "$LIVE_PID"; fail_msg "session start rc=$rc: $(cat "$T/err")"; return 1; }
+  local r="$T/p/.engineering/state/sessions/claude-abcdef12.env"
+  grep -qx "PID=$LIVE_PID" "$r" && grep -qx "PID_START=$LIVE_START" "$r" && grep -qx "HOST=$HOSTN" "$r" || { kill "$LIVE_PID"; fail_msg "registro: $(cat "$r" 2>&1)"; return 1; }
+  grep -q 'INSTANCE=claude-abcdef12' "$T/out" && grep -q 'OWNER=claude@p' "$T/out" || { kill "$LIVE_PID"; fail_msg "contexto sem INSTANCE/OWNER: $(cat "$T/out")"; return 1; }
+  # outra sessão vê a missão do executor vivo como ASK
+  mission "$T/p" claude-abcdef12 'claude@p' ACTIVE 2026-12-08T11:59:00Z
+  printf '{"session_id":"99999999aaaa","cwd":"%s","hook_event_name":"SessionStart"}' "$T/p" | env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 \
+    bash "$T/j/workspace/jarvis" session start --cli claude --pid "$$" > "$T/out2" 2>&1
+  grep -qE 'ASK claude-abcdef12 ' "$T/out2" || { kill "$LIVE_PID"; fail_msg "2ª sessão não recebeu ASK: $(cat "$T/out2")"; return 1; }
+  # SessionEnd encerra o lease; a missão passa a RESUME para o mesmo OWNER
+  printf '{"session_id":"abcdef1234567890","cwd":"%s","hook_event_name":"SessionEnd"}' "$T/p" | env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 \
+    bash "$T/j/workspace/jarvis" session end > /dev/null 2>&1
+  kill "$LIVE_PID" 2>/dev/null
+  grep -q '^ENDED_AT=20' "$r" || fail_msg "SessionEnd não encerrou: $(cat "$r")" || return 1
+  run_j missions "$T/p" --owner 'claude@p' --instance claude-99999999 --now "$NOW"; assert_rc 0 && grep -qE '^RESUME claude-abcdef12 ' "$T/out" || fail_msg "após SessionEnd: $(cat "$T/out")"
+}
+t_J46_add_instala_hooks_locais() {
+  mkdir -p "$T/p/.claude"; printf '{\n  "permissions": {"allow": ["Bash(npm test:*)"]}\n}\n' > "$T/p/.claude/settings.local.json"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  local s="$T/p/.claude/settings.local.json"
+  python3 -I - "$s" <<'EOF' || { fail_msg "settings.local.json: $(cat "$s")"; return 1; }
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["permissions"]["allow"] == ["Bash(npm test:*)"], "chave do usuário perdida"
+for ev, arg in (("SessionStart", "start"), ("SessionEnd", "end")):
+    cmds = [h["command"] for m in d["hooks"][ev] for h in m["hooks"]]
+    assert sum("jarvis-session" in c and arg in c for c in cmds) == 1, (ev, cmds)
+EOF
+  [[ -x "$T/p/.engineering/hooks/jarvis-session" ]] || fail_msg "hook ausente" || return 1
+  assert_grep "$T/p/.engineering/.gitignore" "/hooks/" || return 1
+  local h1; h1="$(sha256sum "$s")"; run_j add "$T/p"; assert_rc 0 || return 1
+  [[ "$(sha256sum "$s")" == "$h1" ]] || fail_msg "2º add alterou settings.local.json" || return 1
+  # JSON inválido do usuário: não sobrescreve, avisa e segue (liveness fica desconhecida -> ASK)
+  mkdir -p "$T/q/.claude"; printf '{ invalido' > "$T/q/.claude/settings.local.json"
+  run_j add "$T/q"; assert_rc 0 || return 1
+  [[ "$(cat "$T/q/.claude/settings.local.json")" == "{ invalido" ]] || fail_msg "JSON inválido foi sobrescrito" || return 1
+  assert_grep "$T/err" "settings.local.json"
 }
 
 # M1: MISSION.md nunca guarda segredo; state/ é git-ignorado
