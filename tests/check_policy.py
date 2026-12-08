@@ -4,7 +4,7 @@
     check_policy.py index  <engineering-os-dir>   Index aponta para os cabeçalhos certos da Spec
     check_policy.py parity <engineering-os-dir>   cada seção `# N.` do Core é cópia fiel da Spec
     check_policy.py fix-index <engineering-os-dir> reescreve as faixas de linha do Index a partir da Spec
-    check_policy.py boot   <engineering-os-dir>   JARVIS_BOOT.md traz a §81 integral (cópia fiel da Spec),
+    check_policy.py boot   <engineering-os-dir>   JARVIS_BOOT.md traz §81/80/159/77/139 integrais (cópia fiel da Spec),
                                                   só seções fiéis à Spec, e um ponteiro §N para cada seção do Core
     check_policy.py mission-lint <MISSION.md>     acusa segredo persistido (mesmos padrões do jarvis new); não imprime valores
 
@@ -104,6 +104,9 @@ def cmd_parity(eos):
     return 1 if bad else 0
 
 
+REQUIRED_BOOT = (81, 80, 159, 77, 139)
+
+
 def cmd_boot(eos):
     bp = eos / "JARVIS_BOOT.md"
     if not bp.is_file():
@@ -114,8 +117,10 @@ def cmd_boot(eos):
     spec = body_by_section((eos / "ENGINEERING_OS_SPEC.md").read_text(encoding="utf-8").split("\n"))
     core = body_by_section((eos / "JARVIS_CORE.md").read_text(encoding="utf-8").split("\n"))
     errors = []
-    if 81 not in boot:
-        errors.append("§81 POLICY HIERARCHY ausente do boot")
+    # conjunto mínimo SEMPRE carregado: precedência, autonomia, permissões, investigar antes de perguntar, retomada
+    for n in REQUIRED_BOOT:
+        if n not in boot:
+            errors.append(f"§{n} ausente do boot (conjunto mínimo {sorted(REQUIRED_BOOT)})")
     for n in sorted(boot):
         if norm(boot[n]) != norm(spec.get(n, [])):
             errors.append(f"seção {n} do boot diverge da Spec")
