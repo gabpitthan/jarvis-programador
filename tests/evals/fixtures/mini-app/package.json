@@ -1,0 +1,7 @@
+{
+  "name": "mini-registros",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": { "test": "node --test", "start": "node src/server.js" }
+}
