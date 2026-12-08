@@ -209,6 +209,15 @@ reconcilie panes/processos, worktrees, ownership e missões já ativas. Use o
 quadro transacional de missão definido pelo projeto, quando existir, para
 registrar objetivo, critérios de aceite, DAG, base, dono e escopo de cada nó.
 
+OWNER de missão é identidade estável (`<cli>@<projeto>`); EXECUTOR é a
+INSTANCE que roda agora, com lease (registro de sessão com PID, start-time e
+host). Sessões da mesma conta compartilham OWNER: nunca assuma uma missão cujo
+EXECUTOR está vivo ou com liveness desconhecida — pergunte. Só executor
+provadamente morto (sessão encerrada, processo ausente, PID reutilizado) ou
+HANDOFF libera a missão, e a tomada é explícita e atômica
+(`jarvis missions … --claim`, lock + rename + releitura). UPDATED_AT parado
+não prova morte.
+
 Distribua nós READY apenas a executores capazes e efetivamente disponíveis.
 Equilibre o histórico de trabalho entre eles sem atrasar uma tarefa por
 igualdade numérica. Nunca envie prompt para um pane ocupado. Se a sessão não

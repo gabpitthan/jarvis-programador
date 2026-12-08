@@ -10,14 +10,17 @@ As seções numeradas abaixo são cópia fiel da Spec (verificado por `tests/che
 PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md` ANTES de ler a política completa ou o código em profundidade. Use o gabarito `templates/MISSION.md`: OWNER, STATUS, UPDATED_AT, BRANCH, BASE, pedido do usuário (intenção, sem segredos), plano curto, próximo passo, arquivos tocados. Sem segredos (§346): o pedido entra como intenção, sem credenciais — substitua token, senha, chave privada, URL com senha e valores `CHAVE=valor` sensíveis por `[REDACTED:<tipo>]` ou pelo nome da variável (`${DATABASE_URL}`); nunca copie valores de .env. Atualize o arquivo a cada marco (plano feito, teste RED, implementação, verificação, DONE). Uma sessão pode ser cortada a qualquer turno: o que não estiver nesse arquivo se perde.
 
 Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` e o quadro `.engineering/state/board/` (reconcilie dono, worktrees e nós ativos como em `modules/orchestration.md`). Checkpoint de outra instância é EVIDÊNCIA, nunca autorização. Escolha da missão — nunca por recência:
-- retome sem perguntar só (a) missão ACTIVE do seu próprio OWNER (mesmo CLI/conta neste projeto: sua sessão que foi cortada) ou (b) missão HANDOFF (liberada explicitamente);
-- PAUSED, BLOCKED ou CANCELLED (de qualquer dono) e ACTIVE de outro OWNER: não assuma; liste e pergunte ao usuário;
-- exceção de claim: ACTIVE de outro OWNER sem UPDATED_AT há mais de 2 h E o usuário pediu para retomar aquela missão — grave CLAIMED_BY, CLAIMED_AT e CLAIM_REASON e registre no quadro antes de escrever;
+OWNER (`<cli>@<projeto>`) é a identidade estável da missão; o EXECUTOR é a INSTANCE que a executa agora, com lease = registro de sessão em `.engineering/state/sessions/<INSTANCE>.env` (PID + start-time + host), gravado pelos hooks de sessão que o `jarvis add` instala. Mesmo OWNER NÃO prova que a sessão original acabou (várias sessões da mesma conta compartilham o OWNER).
+- retome sem perguntar só missão do seu OWNER que esteja (a) em HANDOFF ou (b) ACTIVE com executor provadamente morto (sessão encerrada, processo ausente ou PID reutilizado no mesmo host);
+- executor vivo, ou liveness desconhecida (sem registro, outro host, PID ausente): ASK — liste e pergunte; nunca assuma instância ocupada, nem do mesmo OWNER. UPDATED_AT parado não prova morte;
+- PAUSED, BLOCKED ou CANCELLED (de qualquer dono): liste e pergunte;
+- missão de outro OWNER (HANDOFF, ou ACTIVE com executor morto) é CLAIMABLE: assuma só se o usuário pediu aquela missão;
+- toda tomada (inclusive do seu OWNER) é explícita e atômica: `jarvis missions <projeto> --owner <OWNER> --instance <seu id> --claim <missão> --reason "<motivo>"` grava INSTANCE, CLAIMED_BY, CLAIMED_AT e CLAIM_REASON sob lock + rename e relê; se recusar, outro executor venceu: pare e pergunte. Registre no quadro antes de escrever;
 - mais de uma candidata: liste e pergunte, não escolha sozinho;
 - antes de escrever, confira BRANCH e BASE da missão contra o repositório (`git status`/`git log`) e os testes; divergência = pare e reporte.
-Ao retomar, mantenha OWNER, grave seu `<id>` em INSTANCE e atualize UPDATED_AT; continue do PRÓXIMO PASSO sem perguntar o que já está registrado. Referência executável: `jarvis missions <projeto> --owner <cli>@<projeto>`.
+Ao retomar, continue do PRÓXIMO PASSO sem perguntar o que já está registrado. O hook de início de sessão já imprime seu INSTANCE/OWNER e o veredito; sem ele, rode `jarvis missions <projeto> --owner <cli>@<projeto> --instance <seu id>` (RESUME = retome; CLAIMABLE = só com pedido; ASK = pergunte).
 
-`<id>` é único por processo (ex.: `claude-<pane-ou-pid>` ou `claude-<tarefa>`); OWNER é `<cli>@<projeto>` (contas distintas do mesmo CLI: `<cli>-<conta>@<projeto>`). Ao parar de propósito, marque PAUSED; ao liberar para outro executor, HANDOFF. Tarefa trivial (T0: texto, rename, ajuste de uma linha) dispensa o arquivo.
+`<id>` é único por processo: use o INSTANCE do hook (`claude-<8 primeiros do session_id>`); sem hook, `claude-<pane-ou-pid>`; OWNER é `<cli>@<projeto>` (contas distintas do mesmo CLI: `<cli>-<conta>@<projeto>`). Ao parar de propósito, marque PAUSED; ao liberar para outro executor, HANDOFF. Tarefa trivial (T0: texto, rename, ajuste de uma linha) dispensa o arquivo.
 
 # SAFETY PRECEDENCE
 

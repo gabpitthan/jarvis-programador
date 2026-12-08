@@ -956,8 +956,13 @@ t_S19_retomada_sem_recencia() {
     assert_grep "$f" "nunca por recência" || return 1
   done
   f="$T/j/engineering-os/JARVIS_BOOT.md"
-  for k in "OWNER" "HANDOFF" "PAUSED" "CLAIMED_BY" "mais de 2 h" "EVIDÊNCIA, nunca autorização" "mais de uma candidata" ".engineering/state/board/" "BRANCH" "BASE"; do
+  for k in "OWNER" "HANDOFF" "PAUSED" "CLAIMED_BY" "EVIDÊNCIA, nunca autorização" "mais de uma candidata" ".engineering/state/board/" "BRANCH" "BASE" \
+           "EXECUTOR" "provadamente morto" "liveness desconhecida" "UPDATED_AT parado não prova" "--claim" "nunca assuma instância ocupada"; do
     assert_grep "$f" "$k" || return 1; done
+  assert_nogrep "$f" "mais de 2 h" || return 1
+  for f in "$T/p/CLAUDE.md" "$T/j/CLAUDE.md" "$T/j/engineering-os/templates/MISSION.md" "$T/j/engineering-os/modules/orchestration.md"; do
+    assert_grep "$f" "EXECUTOR" || return 1; done
+  assert_grep "$T/j/engineering-os/templates/MISSION.md" "identidade estável da missão" || return 1
   # nenhum arquivo da política ainda manda retomar a mais recente
   if grep -rn "mais recente com STATUS" "$T/j/engineering-os" "$T/j/CLAUDE.md" "$T/j/workspace/jarvis"; then fail_msg "regra de recência ainda presente"; return 1; fi
 }
