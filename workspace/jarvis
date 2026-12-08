@@ -170,6 +170,77 @@ check_rendered() {  # out_file -> exatamente 1 bloco gerenciado, no início da l
   [[ "$(marker_lines "$BEGIN_TAG" < "$1")" -eq 1 && "$(marker_lines "$END_TAG" < "$1")" -eq 1 ]] \
     && grep -q "^$BEGIN_TAG v=$BOOT_VERSION " "$1"
 }
+# textos legados conhecidos do bloco gerado (V0: install.sh 94d4fb6; V1: workspace/jarvis b0033ee..ffd3edd^).
+# Linhas com \x00 marcam valor variável (perfil, diretório de estado, CLI).
+LEGACY_PY='
+import re, sys, difflib
+V0 = """# JARVIS BOOT
+Este repositório usa o ENGINEERING OS / JARVIS.
+Antes de qualquer tarefa:
+1. leia `.engineering/jarvis/JARVIS_CORE.md` por completo e execute o BOOT definido nele;
+2. carregue `.engineering/jarvis/ENGINEERING_OS_INDEX.md`;
+3. classifique a task T0–T4 e selecione módulos por `.engineering/jarvis/runtime/MODULE_ROUTER.md`;
+4. para T2+, faça o lookup dirigido da Spec segundo `.engineering/jarvis/runtime/SPEC_LOOKUP_PROTOCOL.md` e preencha o Policy Coverage antes de mudança material;
+5. decida SOLO / ASSISTED / SWARM conforme a topologia da task e as capabilities reais;
+6. verifique o resultado real antes de declarar DONE.
+Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader."""
+V1 = """# JARVIS BOOT
+Este repositório usa o ENGINEERING OS / JARVIS.
+**Perfil de política:** `\x00`.
+**Política (em `.engineering/jarvis/`, somente leitura).**
+**Estado legado deste tipo de CLI:** `\x00/`.
+Antes de qualquer tarefa:
+1. leia `.engineering/jarvis/JARVIS_CORE.md` por completo e execute o BOOT;
+2. carregue `.engineering/jarvis/ENGINEERING_OS_INDEX.md` e selecione módulos por `.engineering/jarvis/runtime/MODULE_ROUTER.md`;
+3. para T2+, faça o lookup dirigido da Spec e preencha o Policy Coverage antes de mudança material;
+4. decida SOLO / ASSISTED / SWARM pela topologia da task e pelas capabilities reais;
+5. verifique o resultado real antes de declarar DONE.
+Estado privado novo vive em `.engineering/state/instances/<id-do-pane-ou-sessao>/`,
+único por processo/conta. O estado antigo em `\x00/` é histórico;
+`.engineering/jarvis/runtime/` contém apenas gabaritos compartilhados.
+Estado comum de missão/ownership usa o quadro do projeto, se existir.
+Reavalie a CAPABILITY_MATRIX no BOOT: o CLI executor aqui é **\x00**.
+Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader."""
+END = "Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader."
+def pat(l): return re.compile("^" + "[^`*\\n]{1,200}".join(re.escape(x) for x in l.split("\x00")) + "$")
+KNOWN = [pat(l) for l in (V0 + "\n" + V1).split("\n")]
+# vocabulário do bootloader: linha desconhecida que o contém é legado EDITADO (não dá para separar com segurança)
+SUSPECT = re.compile(r"\.engineering/jarvis|JARVIS_CORE|ENGINEERING_OS_INDEX|MODULE_ROUTER|SPEC_LOOKUP|Policy Coverage|SOLO / ASSISTED / SWARM|CAPABILITY_MATRIX|ENGINEERING OS|JARVIS BOOT|bootloader", re.I)
+src, blockf, outf = sys.argv[1:4]
+text = open(src, encoding="utf-8").read()
+lines = text.split("\n")
+starts = [i for i, l in enumerate(lines) if l.rstrip() == "# JARVIS BOOT"]
+ends = [i for i, l in enumerate(lines) if l.rstrip() == END]
+if not ends: sys.exit(4)
+def refuse(msg, extra=()):
+    print("erro: " + msg, file=sys.stderr)
+    for e in extra: print("  " + e, file=sys.stderr)
+    print("Edite o arquivo à mão: mova as regras locais para FORA do trecho entre \"# JARVIS BOOT\" e \"" + END + "\" e rode jarvis add de novo.", file=sys.stderr)
+    sys.exit(3)
+if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+    refuse("bootloader legado com delimitadores repetidos ou fora de ordem (BOOT=%d, fim=%d)" % (len(starts), len(ends)))
+a, b = starts[0], ends[0]
+region = lines[a:b + 1]
+keep, suspect = [], []
+for l in region:
+    t = l.rstrip()
+    if t == "" or any(p.match(t) for p in KNOWN): keep.append(None if t else ""); continue
+    if SUSPECT.search(t): suspect.append(t)
+    keep.append(l)
+if suspect:
+    diff = difflib.unified_diff([l for l in region], [l for l in region if l.rstrip() not in suspect], "bootloader legado", "linhas reconhecidas", lineterm="", n=1)
+    refuse("bootloader legado EDITADO: linhas parecidas com o texto gerado, mas diferentes de qualquer versão conhecida:",
+           suspect + ["diff (linhas que impedem a migração automática):"] + list(diff))
+local = []
+for l in keep:
+    if l is None: continue
+    if l == "" and (not local or local[-1] == ""): continue
+    local.append(l)
+while local and local[-1] == "": local.pop()
+block = open(blockf, encoding="utf-8").read().rstrip("\n").split("\n")
+out = lines[:a] + block + ([""] + local if local else []) + lines[b + 1:]
+open(outf, "w", encoding="utf-8").write("\n".join(out))
+'
 render_bootloader() {  # file block_file out_file
   local file="$1" block="$2" out="$3"
   if [[ ! -f "$file" ]]; then cp "$block" "$out"; return 0; fi
@@ -186,14 +257,16 @@ render_bootloader() {  # file block_file out_file
       !skip { print }' "$file" > "$out"
     return 0
   fi
-  local legacy_end="Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader."
-  if grep -qx '# JARVIS BOOT' "$file" && grep -qxF -- "$legacy_end" "$file"; then
-    LE="$legacy_end" BF="$block" awk '
-      BEGIN{le=ENVIRON["LE"]; bf=ENVIRON["BF"]}
-      !done && $0=="# JARVIS BOOT" { while ((getline l < bf) > 0) print l; skip=1; done=1; next }
-      skip { if ($0==le) skip=0; next }
-      { print }' "$file" > "$out"
-    return 0
+  # bootloader legado (sem marcadores): só o texto RECONHECIDO é trocado; linha desconhecida é preservada
+  # fora do bloco gerenciado, na mesma ordem; linha que parece legado editado -> recusa com diff (exit 3)
+  if grep -qx '# JARVIS BOOT' "$file"; then
+    have python3 || die "$file tem bootloader legado e a migração segura exige python3; nada foi alterado"
+    local rc=0; python3 -I -c "$LEGACY_PY" "$file" "$block" "$out" || rc=$?
+    case $rc in
+      0) return 0;;
+      4) ;;   # '# JARVIS BOOT' sem a frase final legada: não é o legado gerado; trata como texto do usuário
+      *) die "$file: migração do bootloader legado recusada (nada foi alterado); veja o diff acima";;
+    esac
   fi
   { cat "$file"; [[ -z "$(tail -c1 "$file")" ]] || printf '\n'; printf '\n'; cat "$block"; } > "$out"
 }
@@ -236,7 +309,7 @@ cmd_add() {
   # o Jarvis só escreve DENTRO do projeto: nada em .engineering pode ser symlink (exceto a política, gerenciada)
   local eng="$target/.engineering" x
   [[ ! -L "$eng" ]] || die "$eng é um symlink ($(readlink "$eng")); recusa por segurança — use um diretório real"
-  for x in state state/instances state/board .gitignore jarvis.lock; do
+  for x in state state/instances state/board backups .gitignore jarvis.lock; do
     [[ ! -L "$eng/$x" ]] || die "$eng/$x é um symlink; recusa por segurança"
   done
 
@@ -279,7 +352,7 @@ cmd_add() {
   done
   local gi="$eng/.gitignore" line
   cp "$gi" "$prep/gi" 2>/dev/null || : > "$prep/gi"
-  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*'; do
+  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*' '/backups/'; do
     grep -qxF -- "$line" "$prep/gi" || printf '%s\n' "$line" >> "$prep/gi"
   done
   printf '# gerado por jarvis add; não editar à mão\nprofile=%s\nmode=%s\njarvis_commit=%s\nboot_version=%s\n' \
@@ -318,6 +391,11 @@ cmd_add() {
 
   for cli in "${clis[@]}"; do
     f="$target/$(cli_boot_file "$cli")"
+    # backup do bootloader antes de qualquer reescrita (fora do git: .engineering/backups/ é ignorado)
+    if [[ -f "$f" ]] && ! cmp -s "$prep/out.$cli" "$f"; then
+      mkdir -p "$eng/backups"
+      cp -p -- "$f" "$eng/backups/$(basename "$f").$(date +%Y%m%d-%H%M%S)-$$.bak" || die "falha ao guardar backup de $f; nada foi reescrito"
+    fi
     cp "$prep/out.$cli" "$work/out.$cli"; install_file "$work/out.$cli" "$f"
     echo "  bootloader ok em $(basename "$f") (cli: $cli, perfil: $profile)"
   done
