@@ -359,8 +359,9 @@ t_S01_sem_dados_de_host() {
   [[ -z "$hits" ]] || fail_msg "strings de host:"$'\n'"$hits"
 }
 t_S02_estado_vivo_fora_dos_gabaritos() {
+  # instrução de escrever no gabarito = verbo + caminho runtime/*_STATE sem dizer que é gabarito/template
   local f hits
-  hits="$(cd "$T/j" && grep -rnEi "(maintain|mantenha|initialize|preencha|registre cobertura em)[^.]*runtime/(SWARM_STATE|POLICY_COVERAGE|ROUTING_STATE|ACTIVE_MISSION)" . --include='*.md' --include='*.txt' --include='*.example' 2>/dev/null)"
+  hits="$(cd "$T/j" && grep -rnPi "(maintain|mantenha|initialize|preencha|registre cobertura em)((?!gabarito|template)[^.])*runtime/(SWARM_STATE|POLICY_COVERAGE|ROUTING_STATE|ACTIVE_MISSION)" . --include='*.md' --include='*.txt' --include='*.example' 2>/dev/null)"
   [[ -z "$hits" ]] || fail_msg "instrução de escrever em runtime/:"$'\n'"$hits" || return 1
   for f in "${S_FILES_CANON[@]}"; do
     assert_grep "$T/j/$f" "são gabaritos read-only; estado vivo em \`.engineering/state/instances/<id>/\` (privado) e \`.engineering/state/board/\` (compartilhado)" || return 1
@@ -388,7 +389,7 @@ t_S07_tags_do_index() {
   for s in "MULTI-TENANCY" "SECRETS" "CREDENTIAL BROKER MODEL"; do
     grep -E "\| $s \|" "$idx" | grep -q SECURITY || fail_msg "$s sem tag SECURITY" || return 1; done
   grep -E '\| DOCKER \|' "$idx" | grep -q OPERATIONS || fail_msg "DOCKER sem OPERATIONS" || return 1
-  grep -E '\| DOCKER \|' "$idx" | grep -q DOCUMENTATION && fail_msg "DOCKER ainda DOCUMENTATION"; return $?
+  if grep -E '\| DOCKER \|' "$idx" | grep -q DOCUMENTATION; then fail_msg "DOCKER ainda DOCUMENTATION"; fi
 }
 t_S08_fixtures_de_eval() {
   local i f

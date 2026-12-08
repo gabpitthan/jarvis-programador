@@ -153,7 +153,8 @@ DEPENDENCY  0 cycles · fan-out +1 on services/billing · no layer violations
 ```
 
 A gate with no tooling reports `NOT MEASURED` and the reason. Silence reads as
-approval and is therefore forbidden — see the fail-closed rule in the Core.
+approval and is therefore forbidden — see EVIDENCE LEDGER (Core §93) and
+UNVERIFIED IS A VALID STATE (Core §167).
 
 ## Ratchet
 

@@ -15,7 +15,7 @@ ASSISTED
 SWARM
 - Orchestrator + specialized workers/critics;
 - useful for independent multi-domain work, T2+, or high-risk review.
-- **Proactive Auto-Swarm:** When a mission contains two or more independent work fronts (e.g., distinct UI pages, frontend vs backend, or implementation vs adversarial review), the Orchestrator MUST proactively distribute ready nodes to idle CLI panes without waiting for human intervention or requests.
+- **Proactive Auto-Swarm:** In T2+ the Orchestrator MUST evaluate the task graph and distribute independent READY nodes to idle, capable executors (other CLI panes or subagents) without waiting for the user to ask. With no independent READY node or no free executor, SOLO/ASSISTED remains valid: pick the smallest topology that materially improves speed, quality or independent review.
 
 Never equate more agents with better engineering.
 

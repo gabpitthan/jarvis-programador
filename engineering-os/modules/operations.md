@@ -9,8 +9,8 @@ backward compatibility, rollout, health/readiness, migration ordering, downtime,
 
 ## External services & fail-closed behavior
 
-When integrating with external providers (SMTP mailers, payment gateways, S3/MinIO storage, WhatsApp/Telegram connectors):
-- **Fail-closed in production:** Never simulate success or silently drop deliveries when credentials or endpoints are unconfigured in production. If `SMTP_HOST` or credentials are missing in production, the service must fail-closed and abort operations, logging explicit alerts rather than generating false delivery claims.
+When integrating with external providers (mailers, payment gateways, object storage, messaging connectors):
+- **Fail-closed in production:** Never simulate success or silently drop deliveries when credentials or endpoints are unconfigured in production. If a provider's host or credentials are missing in production, the service must fail-closed and abort operations, logging explicit alerts rather than generating false delivery claims.
 - **Protocol verification:** Test connectivity, authentication, and handshake (e.g., STARTTLS/TLS and AUTH for SMTP; S3 bucket head check) during boot or readiness probes.
 - **Timeouts & resilience:** Implement strict socket/connection timeouts, bounded retry/backoff, idempotency keys, and circuit breakers.
 
@@ -27,12 +27,12 @@ When integrating with external providers (SMTP mailers, payment gateways, S3/Min
 
 ## Deployment & rollback safety
 
-- **Fast-path for low-risk UI/text changes (T0/T1):** Isolated cosmetic and text changes in frontend bundles must use atomic frontend-only deployment without database migration pipelines, container restarts, or heavyweight logical dumps.
+- **Fast-path for low-risk UI/text changes (T0/T1):** Isolated cosmetic and text changes in frontend bundles must use atomic frontend-only deployment without database migration pipelines, container restarts, or heavyweight logical dumps. The fast path shortens verification, never authorization: the deploy still needs the owner's explicit authorization for the exact candidate SHA.
 - **Pre-deploy backup for backend/database changes:** Create and verify full logical database dumps and storage archives before mutating live runtime containers or database schemas.
 - **Rolling deployment:** Zero-downtime rolling update of application replicas with sequential health-check gates before traffic shifting.
 - **Atomic frontend release:** Deploy web assets into a versioned release folder, switching the live symlink atomically with preserved rollback targets.
 - **Immutable artifact manifests:** Record checksums (`SHA256SUMS`) for deploy artifacts and preserve rollback configurations.
-- **Post-deploy hygiene (zero clutter):** Immediately following verified deployment, transient feature branches (remote and local) and temporary worktrees must be pruned and closed in the coordinator to prevent workspace and repository bloat.
+- **Post-deploy hygiene (zero clutter):** After verified deployment, prune temporary worktrees and local branches already merged. Delete a remote branch only after confirming it is merged (merged PR or `git branch -r --merged`); remote deletion is YELLOW and never applies to unmerged work.
 
 ## Post-change observation
 
