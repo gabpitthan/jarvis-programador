@@ -12,12 +12,9 @@ mesmo ENGINEERING OS.
   perfis (`jarvis profile new <nome>`) são cópias que **divergem sozinhas** — política
   própria, sem afetar os demais. Projetos do mesmo perfil compartilham e atualizam
   juntos; perfis diferentes são independentes.
-- **Estado = privado por instância.** Estado de trabalho novo vive em
-  `.engineering/state/instances/<id-do-pane-ou-sessao>/`, um por processo/conta.
-  Os antigos `.engineering/state/<cli>/` são históricos, pois duas contas do
-  mesmo CLI poderiam colidir ali. O quadro compartilhado de missão é definido
-  pelo projeto; não use os arquivos em `engineering-os/runtime/` como estado
-  mutável. `.engineering/state/` é git-ignorado.
+- **Estado = privado por instância.** `runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
+  O `<id>` é único por processo/conta. Os antigos `.engineering/state/<cli>/`
+  são históricos. `.engineering/state/` é git-ignorado.
 
 ## Uso
 
@@ -29,14 +26,37 @@ jarvis down <nome>                 # encerra a sessão do projeto
 jarvis profiles                    # lista os perfis de política
 jarvis profile new <nome> [--from <perfil>]   # cria um perfil que diverge sozinho
 jarvis clis                        # CLIs detectados no servidor
+jarvis new  <destino> --template <repo> --ref <sha>   # projeto novo a partir de um template
 ```
+
+## Projeto novo a partir de um template
+
+```bash
+jarvis new ~/meu-saas --template ~/saas-base-template --ref <sha>
+cd ~/meu-saas && <setup do template>     # gera segredos locais (o gerador não gera)
+jarvis add ~/meu-saas
+```
+
+O gerador exporta **somente** arquivos versionados no SHA, filtrados pela
+allow-list `template.manifest` da raiz do template. Aborta (sem criar nada) se:
+o template não tiver `template.manifest`; a árvore estiver suja e `--ref` não for
+informado; houver caminho proibido versionado (`.env*` exceto `.env.example`,
+chaves, dumps, bancos, logs, `node_modules/`, `.engineering/state/`,
+`.engineering/jarvis/`, `CAPABILITY_MATRIX*.md`); o conteúdo tiver chave privada,
+token conhecido ou URL com senha real; o destino existir não-vazio ou ficar dentro
+do template/Jarvis. Grava `.template-manifest.json` (SHA do template, sha256 e
+modo de cada arquivo) e cria um git novo com 1 commit (`Template-SHA: <sha>`).
+
+`jarvis add` grava `.engineering/jarvis.lock` (perfil, modo, commit do Jarvis)
+— esse é o arquivo versionado; o symlink/cópia `.engineering/jarvis` e o
+estado `.engineering/state/` são git-ignorados automaticamente.
 
 Perfis diferentes para propósitos diferentes:
 
 ```bash
 jarvis profile new lite            # política enxuta a partir do canônico
-jarvis add /root/whitelabel-whaticket             # perfil producao (rigoroso)
-jarvis add /home/claudeuser/konnex-lp --profile lite
+jarvis add /srv/projetos/app-principal             # perfil producao (rigoroso)
+jarvis add /srv/projetos/landing --profile lite
 # editar profiles/lite/ muda só quem usa 'lite'; producao e o main ficam intactos
 ```
 
@@ -50,13 +70,13 @@ abertas em panes próprios precisam ser registradas como instâncias distintas n
 quadro de missão do projeto. Não reutilize o mesmo estado privado para duas
 contas.
 
-Exemplo — Whitelabel no Claude e a landing no Codex, ao mesmo tempo:
+Exemplo — O app principal no Claude e a landing no Codex, ao mesmo tempo:
 
 ```bash
-jarvis add /root/whitelabel-whaticket
-jarvis add /home/claudeuser/konnex-lp
-jarvis up whitelabel-whaticket claude    # sessão 'whitelabel-whaticket', janela 'claude'
-jarvis up konnex-lp codex                # sessão 'konnex-lp', janela 'codex'
+jarvis add /srv/projetos/app-principal
+jarvis add /srv/projetos/landing
+jarvis up app-principal claude    # sessão 'app-principal', janela 'claude'
+jarvis up landing codex                # sessão 'landing', janela 'codex'
 ```
 
 ## Isolamento que o modelo NÃO cobre (cuide à parte)

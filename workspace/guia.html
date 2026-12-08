@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Konnex Workspace · como usar</title>
+<title>Jarvis Workspace · como usar</title>
 <meta name="robots" content="noindex,nofollow">
 <style>
 :root{
@@ -98,7 +98,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
 <header class="topo">
   <div class="wrap">
-    <div class="eyebrow">Konnex Workspace</div>
+    <div class="eyebrow">Jarvis Workspace</div>
     <h1>Vários projetos, vários CLIs, ao mesmo tempo</h1>
     <p class="lead">Como abrir o Claude num projeto e o Codex noutro, em paralelo, sem que um atrapalhe o outro. Você não precisa entender de programação — são três comandos e três teclas.</p>
   </div>
@@ -113,7 +113,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
       <div class="mbox">
         <span class="tag">Sala</span>
         <b>Cada projeto é uma sala</b>
-        <span>Whitelabel é uma sala. A landing é outra. Elas ficam abertas em paralelo, cada uma com o seu trabalho rodando dentro.</span>
+        <span>O app principal é uma sala. A landing é outra. Elas ficam abertas em paralelo, cada uma com o seu trabalho rodando dentro.</span>
       </div>
       <div class="mbox">
         <span class="tag">Aba</span>
@@ -129,11 +129,11 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <div class="card" style="padding:0;border:0;box-shadow:none;background:none">
       <div class="term">
         <div class="term-top"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="term-name">terminal</span></div>
-<pre><span class="p">$</span> <span class="c">jarvis add /root/whitelabel-whaticket</span>
-<span class="o">registrado como 'whitelabel-whaticket' (perfil: producao)</span>
+<pre><span class="p">$</span> <span class="c">jarvis add /srv/projetos/app-principal</span>
+<span class="o">registrado como 'app-principal' (perfil: producao)</span>
 
-<span class="p">$</span> <span class="c">jarvis add /home/claudeuser/konnex-lp <span class="hl">--profile lite</span></span>
-<span class="o">registrado como 'konnex-lp' (perfil: lite)</span></pre>
+<span class="p">$</span> <span class="c">jarvis add /srv/projetos/landing <span class="hl">--profile lite</span></span>
+<span class="o">registrado como 'landing' (perfil: lite)</span></pre>
       </div>
     </div>
     <p class="nota" style="margin-top:14px"><b>Perfil?</b> É o “grau de rigor” do Jarvis. <code class="inl">producao</code> é o completo, para o que está no ar de verdade. <code class="inl">lite</code> é enxuto, para landing e experimentos. Projetos no mesmo perfil seguem a mesma política; perfis diferentes são independentes.</p>
@@ -144,15 +144,15 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <p class="sub">Aqui a tela vira o assistente, já dentro da pasta certa. Você conversa normal.</p>
     <div class="term">
       <div class="term-top"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="term-name">terminal</span></div>
-<pre><span class="p">$</span> <span class="c">jarvis up whitelabel-whaticket claude</span>
-<span class="o">sessão 'whitelabel-whaticket', janela 'claude' pronta</span>
-<span class="o">→ a tela vira o Claude Code, dentro do Whitelabel</span></pre>
+<pre><span class="p">$</span> <span class="c">jarvis up app-principal claude</span>
+<span class="o">sessão 'app-principal', janela 'claude' pronta</span>
+<span class="o">→ a tela vira o Claude Code, dentro do app principal</span></pre>
     </div>
     <p style="margin-left:40px;margin-top:16px">Quer o Codex mexendo na landing ao mesmo tempo? <b>Solte esta sala</b> (veja as teclas abaixo) e abra a outra:</p>
     <div class="term">
       <div class="term-top"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="term-name">terminal</span></div>
-<pre><span class="p">$</span> <span class="c">jarvis up konnex-lp codex</span>
-<span class="o">→ o Codex trabalha na landing; o Claude segue vivo no Whitelabel</span></pre>
+<pre><span class="p">$</span> <span class="c">jarvis up landing codex</span>
+<span class="o">→ o Codex trabalha na landing; o Claude segue vivo no app principal</span></pre>
     </div>
   </section>
 
@@ -183,12 +183,12 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 <pre><span class="p">$</span> <span class="c">jarvis ls</span>
 <span class="o">== projetos registrados ==</span>
 <span class="o">nome                   caminho                      perfil</span>
-<span class="o">whitelabel-whaticket   /root/whitelabel-whaticket   producao</span>
-<span class="o">konnex-lp              /home/claudeuser/konnex-lp   lite</span>
+<span class="o">app-principal   /srv/projetos/app-principal   producao</span>
+<span class="o">landing              /srv/projetos/landing   lite</span>
 
 <span class="o">== sessões tmux vivas ==</span>
-<span class="o">whitelabel-whaticket: 2 windows   (Claude trabalhando)</span>
-<span class="o">konnex-lp: 2 windows              (Codex trabalhando)</span></pre>
+<span class="o">app-principal: 2 windows   (Claude trabalhando)</span>
+<span class="o">landing: 2 windows              (Codex trabalhando)</span></pre>
     </div>
   </section>
 
@@ -220,7 +220,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
 <footer>
   <div class="wrap">
-    <span>Konnex · guia interno do workspace</span>
+    <span>Jarvis · guia interno do workspace</span>
     <span>uso pessoal — não indexado</span>
   </div>
 </footer>

@@ -21,3 +21,5 @@ Rules:
 4. Keep workers inside assigned write scopes.
 5. Preserve JARVIS Core, relevant modules, invariants and success contract across all agents.
 6. Route by project eval evidence when available.
+
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).

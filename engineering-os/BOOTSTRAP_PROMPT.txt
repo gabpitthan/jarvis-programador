@@ -23,4 +23,6 @@ Não permita que o Core curto vire substituto da Spec.
 
 Descubra também capacidades de orquestração: native subagents, múltiplos processos, worktrees, isolated contexts, model routing e shared state.
 Instale/adapte SOLO / ASSISTED / SWARM sem assumir que a CLI suporta paralelismo nativo.
-Para multi-agent work, use `modules/orchestration.md`, `runtime/SWARM_STATE.md` e contratos em `templates/`.
+Para multi-agent work, use `modules/orchestration.md`, o gabarito `runtime/SWARM_STATE.md` e contratos em `templates/`.
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
+Para projeto NOVO a partir de um template, gere com `jarvis new` (SHA + template.manifest) e depois `jarvis add`; nunca copie a árvore de trabalho do template.

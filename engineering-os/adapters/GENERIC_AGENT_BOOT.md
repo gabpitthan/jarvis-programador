@@ -9,7 +9,9 @@ Before any development task in this repository:
 6. for T2+, perform targeted Spec lookup and fill Policy Coverage before material implementation;
 7. use Memory/Context retrieval if available, but current repository state remains source of truth;
 8. decide SOLO / ASSISTED / SWARM based on task topology and capabilities;
-9. for multi-agent work load `modules/orchestration.md` and maintain `runtime/SWARM_STATE.md`;
+9. for multi-agent work load `modules/orchestration.md` and keep swarm state (template `runtime/SWARM_STATE.md`) in the project's shared board;
 10. verify the user outcome before declaring DONE.
 
 Do not duplicate or rewrite JARVIS policies in this bootloader.
+
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).

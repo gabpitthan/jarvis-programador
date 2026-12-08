@@ -35,7 +35,8 @@ Do not use module selection to bypass a relevant Core or Spec rule.
 ## Swarm routing
 
 Any task considering multiple agents MUST load `modules/orchestration.md`.
-For ASSISTED/SWARM execution also initialize `runtime/SWARM_STATE.md` and use `templates/AGENT_ASSIGNMENT.md` for delegated nodes.
+For ASSISTED/SWARM execution also create the swarm state from the `runtime/SWARM_STATE.md` template in the project's shared board and use `templates/AGENT_ASSIGNMENT.md` for delegated nodes.
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
 
 Before spawning agents, determine whether the task should be SOLO / ASSISTED / SWARM.
 Do not spawn workers until dependencies, ownership and expected outputs are defined sufficiently.

@@ -20,10 +20,12 @@ Você descreve o resultado. O agente descobre o caminho técnico, consulta a pol
 | `engineering-os/ENGINEERING_OS_INDEX.md` | Mapa para consulta seletiva da Spec |
 | `engineering-os/ENGINEERING_OS_SPEC.md` | Autoridade normativa completa (~213 KB) |
 | `engineering-os/modules/` | Profundidade por concern: segurança, database, frontend, orquestração, roteamento de modelo… |
-| `engineering-os/runtime/` | Protocolos e gabaritos; estado vivo fica no projeto, separado por instância |
+| `engineering-os/runtime/` | Protocolos e gabaritos read-only; estado vivo fica no projeto, separado por instância |
 | `engineering-os/templates/` | Contratos de context capsule, checkpoint e delegação |
 | `engineering-os/adapters/` | Bootloaders para Claude Code, Codex, Gemini CLI, OpenCode |
-| `install.sh` | Instala o OS em um projeto |
+| `install.sh` | Instala o OS em um projeto (delega a `workspace/jarvis add`) |
+| `workspace/jarvis` | `add`, `new` (projeto a partir de template com MANIFEST), `up`, `ls`, `profiles` |
+| `tests/run.sh` | Testes do script, do gerador e da política (`tests/run.sh`) |
 
 A camada que resolve o problema central: **a Spec nunca é carregada inteira por reflexo, e nunca é ignorada quando uma política relevante está fora do Core.** T0/T1 rodam com Core + módulos. T2+ exigem lookup dirigido na Spec e Policy Coverage preenchido antes de mudança material.
 
@@ -56,7 +58,7 @@ Guias: `engineering-os/QUICKSTART.md` (5 min) e `engineering-os/HOW_TO_USE_JARVI
 
 ## Ambiente
 
-`engineering-os/runtime/CAPABILITY_MATRIX.md` é um retrato histórico do ambiente Claude Code, não inventário atual. Cada CLI precisa redescobrir suas capacidades no BOOT. Para várias contas no mesmo projeto, use estado privado por instância e um quadro compartilhado de ownership.
+`engineering-os/templates/CAPABILITY_MATRIX.md` é só o gabarito. Cada CLI redescobre suas capacidades no BOOT e grava o resultado no estado da instância do projeto (`.engineering/state/instances/<id>/`); inventário de host nunca é versionado aqui.
 
 Reavalie a matriz quando a CLI executora mudar. O OS é portátil entre agentes; as capabilities não são.
 

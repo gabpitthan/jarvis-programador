@@ -10,7 +10,9 @@
 4. carregue módulos relevantes;
 5. para T2+, leia as seções relevantes da Spec antes de mudança material;
 6. para T3/T4, inclua obrigatoriamente políticas de risco, segurança, dados/produção, rollback e verification aplicáveis;
-7. registre cobertura em `runtime/POLICY_COVERAGE.md` ou equivalente de missão.
+7. registre cobertura no estado da missão usando o gabarito `runtime/POLICY_COVERAGE.md` (nunca editando o gabarito).
+
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
 
 ## Escalation triggers
 
