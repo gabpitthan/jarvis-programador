@@ -88,7 +88,7 @@ Exemplo conceitual de bootloader:
 # PROJECT AGENT BOOT
 
 Antes de executar qualquer tarefa neste repositório:
-1. tarefa não trivial: grave primeiro `.engineering/state/instances/<id>/MISSION.md` (retomada: leia `.engineering/state/instances/*/MISSION.md` antes de tudo);
+1. tarefa não trivial: grave primeiro `.engineering/state/instances/<id>/MISSION.md` (retomada: leia `.engineering/state/instances/*/MISSION.md` antes de tudo e retome só pela regra de ownership do `JARVIS_BOOT.md` — nunca por recência);
 2. leia `.engineering/jarvis/JARVIS_BOOT.md` e consulte o Core por seção, conforme o roteador;
 3. use `.engineering/jarvis/ENGINEERING_OS_INDEX.md` para consultar políticas;
 4. carregue módulos necessários;

@@ -3,7 +3,7 @@
 Este repositório é a fonte canônica do ENGINEERING OS / JARVIS. Ele não é um projeto de aplicação: é a política de engenharia que governa todos os outros.
 
 PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md` (gabarito `engineering-os/templates/MISSION.md`: pedido do usuário literal, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
-Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` e continue do próximo passo registrado, conferindo o estado real do repositório.
+Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` e o quadro; retome sem perguntar só missão ACTIVE do seu próprio OWNER ou HANDOFF — nunca por recência: PAUSED/BLOCKED/CANCELLED ou de outro OWNER, liste e pergunte (regra completa e claim em JARVIS_BOOT.md, STATE-FIRST).
 
 Depois:
 

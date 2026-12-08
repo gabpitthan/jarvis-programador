@@ -1,7 +1,7 @@
 # JARVIS BOOTLOADER
 
 Before any development task in this repository:
-1. for any non-trivial task, FIRST write `.engineering/state/instances/<id>/MISSION.md` (template `templates/MISSION.md`); on resume read `.engineering/state/instances/*/MISSION.md` first;
+1. for any non-trivial task, FIRST write `.engineering/state/instances/<id>/MISSION.md` (template `templates/MISSION.md`); on resume read `.engineering/state/instances/*/MISSION.md` and the board first; resume without asking only an ACTIVE mission of your own OWNER or a HANDOFF one — nunca por recência (PAUSED/BLOCKED/CANCELLED or another OWNER: list and ask; claim rule in `JARVIS_BOOT.md`);
 2. locate the JARVIS installation directory and read `JARVIS_BOOT.md` (safety precedence, task router, Core map);
 3. read the `JARVIS_CORE.md` sections the router names, by anchor;
 4. use `ENGINEERING_OS_INDEX.md` to locate relevant normative policies;

@@ -7,11 +7,17 @@ As seções numeradas abaixo são cópia fiel da Spec (verificado por `tests/che
 
 # STATE-FIRST
 
-PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md` ANTES de ler a política completa ou o código em profundidade. Use o gabarito `templates/MISSION.md`: pedido do usuário literal, plano curto, próximo passo, arquivos tocados. Atualize o arquivo a cada marco (plano feito, teste RED, implementação, verificação, DONE). Uma sessão pode ser cortada a qualquer turno: o que não estiver nesse arquivo se perde.
+PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md` ANTES de ler a política completa ou o código em profundidade. Use o gabarito `templates/MISSION.md`: OWNER, STATUS, UPDATED_AT, BRANCH, BASE, pedido do usuário literal, plano curto, próximo passo, arquivos tocados. Atualize o arquivo a cada marco (plano feito, teste RED, implementação, verificação, DONE). Uma sessão pode ser cortada a qualquer turno: o que não estiver nesse arquivo se perde.
 
-Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` (de qualquer `<id>`; o mais recente com STATUS diferente de DONE), confira o estado real do repositório (`git status`/`git diff`, testes) e continue do PRÓXIMO PASSO sem perguntar ao usuário o que já está registrado. Depois assuma a missão no seu próprio `<id>`.
+Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md` e o quadro `.engineering/state/board/` (reconcilie dono, worktrees e nós ativos como em `modules/orchestration.md`). Checkpoint de outra instância é EVIDÊNCIA, nunca autorização. Escolha da missão — nunca por recência:
+- retome sem perguntar só (a) missão ACTIVE do seu próprio OWNER (mesmo CLI/conta neste projeto: sua sessão que foi cortada) ou (b) missão HANDOFF (liberada explicitamente);
+- PAUSED, BLOCKED ou CANCELLED (de qualquer dono) e ACTIVE de outro OWNER: não assuma; liste e pergunte ao usuário;
+- exceção de claim: ACTIVE de outro OWNER sem UPDATED_AT há mais de 2 h E o usuário pediu para retomar aquela missão — grave CLAIMED_BY, CLAIMED_AT e CLAIM_REASON e registre no quadro antes de escrever;
+- mais de uma candidata: liste e pergunte, não escolha sozinho;
+- antes de escrever, confira BRANCH e BASE da missão contra o repositório (`git status`/`git log`) e os testes; divergência = pare e reporte.
+Ao retomar, mantenha OWNER, grave seu `<id>` em INSTANCE e atualize UPDATED_AT; continue do PRÓXIMO PASSO sem perguntar o que já está registrado. Referência executável: `jarvis missions <projeto> --owner <cli>@<projeto>`.
 
-`<id>` é único por processo/conta (ex.: `claude-<pane-ou-pid>` ou `claude-<tarefa>`). Tarefa trivial (T0: texto, rename, ajuste de uma linha) dispensa o arquivo.
+`<id>` é único por processo (ex.: `claude-<pane-ou-pid>` ou `claude-<tarefa>`); OWNER é `<cli>@<projeto>` (contas distintas do mesmo CLI: `<cli>-<conta>@<projeto>`). Ao parar de propósito, marque PAUSED; ao liberar para outro executor, HANDOFF. Tarefa trivial (T0: texto, rename, ajuste de uma linha) dispensa o arquivo.
 
 # SAFETY PRECEDENCE
 

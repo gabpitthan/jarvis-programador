@@ -142,8 +142,8 @@ Este repositório usa o ENGINEERING OS / JARVIS.
 **Perfil de política:** \`$2\`. **CLI executor:** \`$1\`.
 **Política:** \`.engineering/jarvis/\` (somente leitura; versão em \`.engineering/jarvis.lock\`).
 
-PRIMEIRA ação de qualquer tarefa não trivial: grave \`.engineering/state/instances/<id>/MISSION.md\` (gabarito \`.engineering/jarvis/templates/MISSION.md\`: pedido do usuário literal, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
-Retomada ("continue"): leia primeiro \`.engineering/state/instances/*/MISSION.md\` e continue do próximo passo registrado, conferindo o estado real do repositório.
+PRIMEIRA ação de qualquer tarefa não trivial: grave \`.engineering/state/instances/<id>/MISSION.md\` (gabarito \`.engineering/jarvis/templates/MISSION.md\`: OWNER \`$1@<projeto>\`, STATUS, pedido do usuário literal, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
+Retomada ("continue"): leia primeiro \`.engineering/state/instances/*/MISSION.md\` e o quadro; retome sem perguntar só missão ACTIVE do seu próprio OWNER ou HANDOFF — nunca por recência: PAUSED/BLOCKED/CANCELLED ou de outro OWNER, liste e pergunte (regra completa e claim em JARVIS_BOOT.md, STATE-FIRST).
 
 Depois:
 
@@ -945,6 +945,53 @@ cmd_ls() {
   tmux ls 2>/dev/null || echo "  (nenhuma)"
 }
 
+# ---- missions: quais MISSION.md um "continue" pode retomar (regra de JARVIS_BOOT.md, STATE-FIRST) ----
+# RESUME = retomável sem perguntar; CLAIMABLE = só com pedido explícito do usuário + CLAIMED_BY; ASK = listar e perguntar.
+# exit 0: exatamente 1 RESUME; 1: nenhuma; 2: mais de uma (ambíguo: listar, não escolher).
+MISSIONS_PY='
+import sys, os, re, glob
+from datetime import datetime, timezone, timedelta
+proj, owner, now = sys.argv[1], sys.argv[2], sys.argv[3]
+def ts(v):
+    try: return datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except Exception: return None
+now = ts(now) if now else datetime.now(timezone.utc)
+STALE = timedelta(hours=2)
+rows = []
+for f in sorted(glob.glob(os.path.join(proj, ".engineering/state/instances/*/MISSION.md"))):
+    inst = os.path.basename(os.path.dirname(f)); kv = {}
+    for l in open(f, encoding="utf-8", errors="replace"):
+        m = re.match(r"^([A-Z_]+):\s*(.*?)\s*$", l)
+        if m and m.group(1) not in kv: kv[m.group(1)] = m.group(2)
+    st = kv.get("STATUS", "").split("|")[0].strip().upper(); own = kv.get("OWNER", ""); up = ts(kv.get("UPDATED_AT", ""))
+    if st == "DONE": continue
+    if not own or st not in ("ACTIVE", "PAUSED", "BLOCKED", "HANDOFF", "CANCELLED"):
+        rows.append(("ASK", inst, "sem OWNER/STATUS válidos: tratar como evidência")); continue
+    if st == "HANDOFF": rows.append(("RESUME", inst, "HANDOFF (liberada por %s)" % own)); continue
+    if st in ("PAUSED", "BLOCKED", "CANCELLED"): rows.append(("ASK", inst, "%s de %s: nunca por recência" % (st, own))); continue
+    if own == owner: rows.append(("RESUME", inst, "ACTIVE do mesmo OWNER")); continue
+    if up and now - up > STALE: rows.append(("CLAIMABLE", inst, "ACTIVE de %s parada desde %s: só com pedido do usuário + CLAIMED_BY" % (own, kv.get("UPDATED_AT")))); continue
+    rows.append(("ASK", inst, "ACTIVE de outro OWNER (%s), possivelmente vivo" % own))
+for r in rows: print("%s %s %s" % r)
+n = sum(1 for r in rows if r[0] == "RESUME")
+sys.exit(0 if n == 1 else (2 if n > 1 else 1))
+'
+cmd_missions() {
+  need python3
+  local proj="" owner="" now=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --owner) owner="${2:?--owner requer valor}"; shift 2;;
+      --now) now="${2:?--now requer ISO 8601}"; shift 2;;
+      -*) die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--now <ISO8601>]";;
+      *) proj="$1"; shift;;
+    esac
+  done
+  [[ -n "$proj" && -n "$owner" ]] || die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--now <ISO8601>]"
+  [[ -d "$proj" ]] || die "projeto não encontrado: $proj"
+  python3 -I -c "$MISSIONS_PY" "$proj" "$owner" "$now"
+}
+
 cmd_clis() { echo "CLIs detectados neste servidor:"; local any=0 c; for c in "${KNOWN_CLIS[@]}"; do if have "$(cli_command "$c")"; then echo "  ✓ $c -> $(command -v "$(cli_command "$c")")"; any=1; fi; done; [[ $any -eq 1 ]] || echo "  (nenhum dos conhecidos: ${KNOWN_CLIS[*]})"; }
 
 case "${1:-}" in
@@ -956,6 +1003,7 @@ case "${1:-}" in
   clis)     cmd_clis;;
   profiles) cmd_profiles;;
   profile)  shift; cmd_profile "$@";;
+  missions) shift; cmd_missions "$@";;
   ""|-h|--help|help)
     awk 'NR>1{ if(/^#/){sub(/^# ?/,"");print} else exit }' "$SELF";;
   *) die "subcomando desconhecido: $1 (jarvis --help)";;
