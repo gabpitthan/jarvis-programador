@@ -929,6 +929,13 @@ t_J32_legado_v0_puro_migra_limpo() {
   [[ -z "$(sed -n '/^<!-- JARVIS:END -->$/,$p' "$f" | tail -n +2 | tr -d '[:space:]')" ]] || fail_msg "sobra após o bloco: $(sed -n '/JARVIS:END/,$p' "$f")"
 }
 
+t_J38_legado_sem_python3_recusa_sem_escrever() {
+  rm -f "$T/bin/python3"; mkdir -p "$T/p"; make_legacy_enriched "$T/p/CLAUDE.md"
+  local s0; s0="$(sha256sum "$T/p/CLAUDE.md")"
+  run_j add "$T/p"; assert_rc_ne0 || return 1
+  [[ "$(sha256sum "$T/p/CLAUDE.md")" == "$s0" ]] || fail_msg "arquivo alterado sem python3" || return 1
+  assert_nofile "$T/p/.engineering" && assert_grep "$T/err" "python3"
+}
 # H2: retomada por ownership/estado, nunca por recência
 mission() {  # $1=proj $2=instância $3=OWNER $4=STATUS $5=UPDATED_AT
   mkdir -p "$1/.engineering/state/instances/$2"
