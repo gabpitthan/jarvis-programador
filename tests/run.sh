@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${JARVIS_UNDER_TEST:-$ROOT}"
 TOOLS=(bash sh env cat mkdir touch awk sed grep readlink dirname basename cp mv rm ln
        date pwd column printf tr head tail ls mktemp chmod sort git sha256sum find wc
-       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee sleep)
+       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee sleep python3)
 HOST_STRINGS='usekonnex|claudeuser|git-credentials-konnex|whitelabel|whaticket|konnex|/root/'
 
 PASS=0; FAIL=0; SKIP=0; FAILED=(); SKIPPED=()
@@ -250,7 +250,7 @@ tpl_sha() { tgit -C "$1" rev-parse HEAD; }
 
 t_G01_gera_a_partir_do_sha_com_manifest() {
   make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
-  run_j new "$T/out1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  run_j new "$T/out1" --template "$T/tpl" --ref "$sha" --no-add; assert_rc 0 || return 1
   local m="$T/out1/.template-manifest.json"; assert_file "$m" || return 1
   assert_grep "$m" "\"template_sha\": \"$sha\"" || return 1
   local got; got="$(cd "$T/out1" && find . -path ./.git -prune -o -type f -print | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ')"
@@ -663,6 +663,116 @@ t_G22_manifest_ponto_ponto_so_como_componente() {
   assert_file "$T/o1/docs/foo..bar.md" || return 1
   printf 'docs/../x\n' >> "$T/tpl/template.manifest"; tgit -C "$T/tpl" commit -qam bad
   run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"; assert_new_refused
+}
+
+# ---------------------------------------------------------------- N16: manifesto JSON, nome do produto, add integrado
+# template FIXTURE pequeno com template.manifest.json (estrutura do saas-base-template, reduzida)
+make_template_json() {  # $1=dir
+  local d="$1"; mkdir -p "$d/apps/api/src" "$d/docs" "$d/dist" "$d/.local"
+  tgit init -q "$d"
+  printf '# saas-base\n\nBase SaaS multi-tenant.\n' > "$d/README.md"
+  printf '{\n  "name": "saas-base",\n  "description": "Base SaaS multi-tenant"\n}\n' > "$d/package.json"
+  printf '{\n  "name": "@saas-base/api"\n}\n' > "$d/apps/api/package.json"
+  printf "export const DEFAULTS = {\n  productName: 'Base SaaS',\n};\n" > "$d/apps/api/src/customization.ts"
+  printf 'o pacote saas-base é citado aqui e não é placeholder declarado\n' > "$d/docs/notas.md"
+  printf 'ignore-scripts=true\nsave-exact=true\n' > "$d/.npmrc"
+  printf 'build\n' > "$d/dist/app.js"; printf 'local\n' > "$d/.local/x.txt"
+  cat > "$d/template.manifest.json" <<'EOF'
+{
+  "schema": 1,
+  "product": {
+    "slug": {"default": "saas-base"},
+    "name": {"default": "Base SaaS"}
+  },
+  "include": ["README.md", "package.json", ".npmrc", "apps/", "docs/", "dist/", ".local/"],
+  "exclude": ["dist/", ".local/", "node_modules/", "generated/", "backups/", ".env"],
+  "replacements": [
+    {"file": "package.json", "literal": "\"name\": \"saas-base\"", "with": "\"name\": \"{{slug}}\"", "count": 1},
+    {"file": "apps/api/package.json", "literal": "\"@saas-base/api\"", "with": "\"@{{slug}}/api\"", "count": 1},
+    {"file": "README.md", "literal": "# saas-base", "with": "# {{name}}", "count": 1},
+    {"file": "apps/api/src/customization.ts", "literal": "productName: 'Base SaaS'", "with": "productName: '{{name}}'", "count": 1}
+  ],
+  "post_generate": {
+    "commands": ["npm ci --ignore-scripts"],
+    "user_steps": ["npm run setup"]
+  }
+}
+EOF
+  tgit -C "$d" add -A && tgit -C "$d" commit -q -m init
+}
+t_G23_manifest_json_gera_com_nome_do_produto() {
+  make_template_json "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  run_j new "$T/meu" --template "$T/tpl" --ref "$sha" --name meu-app --product-name "Meu App"; assert_rc 0 || return 1
+  local o="$T/meu"
+  assert_grep "$o/package.json" '"name": "meu-app"' && assert_grep "$o/apps/api/package.json" '"@meu-app/api"' \
+    && assert_grep "$o/README.md" "# Meu App" && assert_grep "$o/apps/api/src/customization.ts" "productName: 'Meu App'" || return 1
+  # só placeholders declarados: texto livre e campos não declarados ficam intactos
+  assert_grep "$o/docs/notas.md" "o pacote saas-base é citado" && assert_grep "$o/package.json" '"description": "Base SaaS multi-tenant"' \
+    && assert_grep "$o/README.md" "Base SaaS multi-tenant." || return 1
+  # exclusões do manifesto não são copiadas
+  assert_nofile "$o/dist" && assert_nofile "$o/.local" || return 1
+  assert_file "$o/.npmrc" || return 1
+  local m="$o/.template-manifest.json"
+  assert_grep "$m" '"product": {"slug": "meu-app", "name": "Meu App"}' && assert_grep "$m" '"manifest_source": "template"' \
+    && assert_grep "$m" '"npm ci --ignore-scripts"' && assert_grep "$m" '"npm run setup"' || return 1
+  local h; h="$(sha256sum "$o/package.json" | cut -d' ' -f1)"; assert_grep "$m" "\"path\": \"package.json\", \"sha256\": \"$h\"" || return 1
+  # jarvis add integrado; 1 commit; árvore limpa
+  assert_grep "$o/CLAUDE.md" "<!-- JARVIS:BEGIN" && assert_file "$o/.engineering/jarvis.lock" && assert_reg "meu-app|$o|producao" || return 1
+  [[ "$(tgit -C "$o" log --oneline | wc -l)" -eq 1 ]] || fail_msg "histórico: $(tgit -C "$o" log --oneline)" || return 1
+  [[ -z "$(tgit -C "$o" status --porcelain)" ]] || fail_msg "árvore suja: $(tgit -C "$o" status --porcelain)" || return 1
+  assert_grep "$T/out" "npm ci --ignore-scripts" && assert_grep "$T/out" "npm run setup"
+}
+t_G24_placeholder_com_contagem_diferente_aborta() {
+  make_template_json "$T/tpl"
+  printf '# saas-base\n' >> "$T/tpl/README.md"; tgit -C "$T/tpl" commit -qam drift
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --name meu-app --product-name "Meu App"
+  assert_new_refused && assert_nofile "$T/o1" && assert_grep "$T/err" "README.md"
+}
+t_G25_nome_invalido_aborta() {
+  make_template_json "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")" n
+  for n in "Meu-App" "a" "x;rm" "../x"; do
+    run_j new "$T/o1" --template "$T/tpl" --ref "$sha" --name "$n" --product-name "Ok"
+    assert_new_refused && assert_nofile "$T/o1" || return 1; done
+  for n in "Meu'App" 'Meu"App' 'a\b' 'X' 'Meu <App>' "$(printf 'a%.0s' {1..41})"; do
+    run_j new "$T/o1" --template "$T/tpl" --ref "$sha" --name meu-app --product-name "$n"
+    assert_new_refused && assert_nofile "$T/o1" || return 1; done
+}
+t_G26_npmrc_so_sem_credencial() {
+  make_template_json "$T/tpl"
+  printf '//registry.npmjs.org/:_authToken=abcdef0123456789abcdef\n' >> "$T/tpl/.npmrc"; tgit -C "$T/tpl" commit -qam tok
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --name meu-app --product-name "Meu App"
+  assert_new_refused && assert_nofile "$T/o1" && assert_grep "$T/err" ".npmrc"
+}
+t_G27_manifesto_externo_quando_template_nao_tem() {
+  make_template_json "$T/tpl"; cp "$T/tpl/template.manifest.json" "$T/ext.json"
+  tgit -C "$T/tpl" rm -q template.manifest.json && tgit -C "$T/tpl" commit -q -m sem
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --name meu-app --product-name "Meu App"
+  assert_new_refused && assert_nofile "$T/o1" || return 1
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --manifest "$T/ext.json" --name meu-app --product-name "Meu App"
+  assert_rc 0 && assert_grep "$T/o1/package.json" '"name": "meu-app"' && assert_grep "$T/o1/.template-manifest.json" '"manifest_source": "external"'
+}
+t_G28_legado_recusa_nome_sem_placeholders_e_no_add() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$sha" --name meu-app; assert_new_refused && assert_nofile "$T/o1" || return 1
+  run_j new "$T/o2" --template "$T/tpl" --ref "$sha" --no-add; assert_rc 0 && assert_nofile "$T/o2/CLAUDE.md" || return 1
+  run_j new "$T/o3" --template "$T/tpl" --ref "$sha"; assert_rc 0 && assert_file "$T/o3/CLAUDE.md"
+}
+# R01: real e opcional — JARVIS_REAL_TEMPLATE=<repo do saas-base-template> [JARVIS_REAL_REF=<sha>] [JARVIS_REAL_MANIFEST=<json>]
+# gera o projeto, roda npm ci --ignore-scripts, prisma generate e o typecheck da API. Precisa de rede (registry npm).
+t_R01_template_real_opcional() {
+  [[ -n "${JARVIS_REAL_TEMPLATE:-}" ]] || return 77
+  local ref="${JARVIS_REAL_REF:-}" mf="${JARVIS_REAL_MANIFEST:-$ROOT/tests/fixtures/saas-base-template.manifest.json}" t
+  [[ -n "$ref" ]] || ref="$(git -C "$JARVIS_REAL_TEMPLATE" rev-parse origin/feat/api-i3)"
+  for t in node npm npx; do ln -s "$(real_tool $t)" "$T/bin/$t"; done
+  local args=(new "$T/real" --template "$JARVIS_REAL_TEMPLATE" --ref "$ref" --name produto-teste --product-name "Produto Teste")
+  git -C "$JARVIS_REAL_TEMPLATE" cat-file -e "$ref:template.manifest.json" 2>/dev/null || args+=(--manifest "$mf")
+  run_j "${args[@]}"; cat "$T/out" "$T/err" > "$T/real.gen.log"; assert_rc 0 || return 1
+  local o="$T/real" log="${JARVIS_REAL_LOG:-$T/real.log}"
+  assert_grep "$o/package.json" '"name": "produto-teste"' || return 1
+  if git -C "$o" ls-files | grep -E '(^|/)(\.env|node_modules|dist|\.local)(/|$)'; then fail_msg "arquivo proibido no projeto gerado"; return 1; fi
+  { cat "$T/real.gen.log"
+    env -i HOME="$T/home" PATH="$T/bin" LANG=C.UTF-8 bash -c 'cd "$1" && set -x && npm ci --ignore-scripts --no-audit --no-fund && (cd apps/api && npx prisma generate) && npm run typecheck -w apps/api' _ "$o"
+  } > "$log" 2>&1 || fail_msg "npm ci/prisma generate/typecheck falhou; veja $log: $(tail -15 "$log")"
 }
 
 # ---------------------------------------------------------------- runner
