@@ -143,7 +143,7 @@ Este repositório usa o ENGINEERING OS / JARVIS.
 **Política:** \`.engineering/jarvis/\` (somente leitura; versão em \`.engineering/jarvis.lock\`).
 
 PRIMEIRA ação de qualquer tarefa não trivial: grave \`.engineering/state/instances/<id>/MISSION.md\` (gabarito \`.engineering/jarvis/templates/MISSION.md\`: OWNER \`$1@<projeto>\`, STATUS, pedido do usuário — intenção, sem segredos: troque credenciais por [REDACTED:<tipo>] ou pelo nome da variável, nunca copie valores de .env (§346) —, plano curto, próximo passo, arquivos tocados) ANTES de ler a política completa; atualize a cada marco.
-Retomada ("continue"): leia primeiro \`.engineering/state/instances/*/MISSION.md\` e o quadro; retome sem perguntar só missão ACTIVE do seu próprio OWNER ou HANDOFF — nunca por recência: PAUSED/BLOCKED/CANCELLED ou de outro OWNER, liste e pergunte (regra completa e claim em JARVIS_BOOT.md, STATE-FIRST).
+Retomada ("continue"): leia primeiro \`.engineering/state/instances/*/MISSION.md\` e o quadro; retome sem perguntar só missão do seu OWNER em HANDOFF ou cujo EXECUTOR está provadamente morto — nunca por recência: executor vivo ou desconhecido, PAUSED/BLOCKED/CANCELLED ou de outro OWNER, liste e pergunte; tomada só via \`jarvis missions … --claim\` (regra completa em JARVIS_BOOT.md, STATE-FIRST).
 
 Depois:
 

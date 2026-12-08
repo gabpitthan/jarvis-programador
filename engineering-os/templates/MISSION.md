@@ -2,14 +2,14 @@
 
 Copie para `.engineering/state/instances/<id>/MISSION.md` como PRIMEIRA ação de uma tarefa não trivial, antes de ler a política completa. Atualize a cada marco (e UPDATED_AT junto). Na retomada, este arquivo é lido antes de qualquer outra coisa, mas só é retomado conforme a regra de `JARVIS_BOOT.md` (STATE-FIRST): checkpoint de outra instância é EVIDÊNCIA, nunca autorização.
 
-OWNER: <cli>@<projeto>            # quem responde por esta missão (mesmo CLI/conta atendendo o usuário neste projeto)
-INSTANCE: <id deste processo>     # processo que gravou por último
+OWNER: <cli>@<projeto>            # identidade estável da missão (CLI/conta/projeto); NÃO prova que o executor acabou
+INSTANCE: <id do EXECUTOR>        # sessão que executa agora; lease em .engineering/state/sessions/<INSTANCE>.env
 STATUS: ACTIVE                    # ACTIVE | PAUSED | BLOCKED | HANDOFF | CANCELLED | DONE
 UPDATED_AT: <ISO 8601 UTC>
 BRANCH: <branch ou worktree>
 BASE: <SHA base>
 CLASSE: T0–T4
-CLAIMED_BY:                       # preencha só ao assumir missão de outro OWNER (ver regra de claim)
+CLAIMED_BY:                       # gravado por `jarvis missions … --claim` ao assumir de outro EXECUTOR (nunca à mão)
 CLAIMED_AT:
 CLAIM_REASON:
 
