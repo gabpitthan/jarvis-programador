@@ -4,6 +4,8 @@
     check_policy.py index  <engineering-os-dir>   Index aponta para os cabeçalhos certos da Spec
     check_policy.py parity <engineering-os-dir>   cada seção `# N.` do Core é cópia fiel da Spec
     check_policy.py fix-index <engineering-os-dir> reescreve as faixas de linha do Index a partir da Spec
+    check_policy.py boot   <engineering-os-dir>   JARVIS_BOOT.md traz a §81 integral (cópia fiel da Spec),
+                                                  só seções fiéis à Spec, e um ponteiro §N para cada seção do Core
 
 Saída 0 = PASS; 1 = FAIL (com a lista de divergências).
 """
@@ -101,8 +103,32 @@ def cmd_parity(eos):
     return 1 if bad else 0
 
 
+def cmd_boot(eos):
+    bp = eos / "JARVIS_BOOT.md"
+    if not bp.is_file():
+        print("FAIL: JARVIS_BOOT.md ausente")
+        return 1
+    text = bp.read_text(encoding="utf-8")
+    boot = body_by_section(text.split("\n"))
+    spec = body_by_section((eos / "ENGINEERING_OS_SPEC.md").read_text(encoding="utf-8").split("\n"))
+    core = body_by_section((eos / "JARVIS_CORE.md").read_text(encoding="utf-8").split("\n"))
+    errors = []
+    if 81 not in boot:
+        errors.append("§81 POLICY HIERARCHY ausente do boot")
+    for n in sorted(boot):
+        if norm(boot[n]) != norm(spec.get(n, [])):
+            errors.append(f"seção {n} do boot diverge da Spec")
+    missing = [n for n in sorted(core) if not re.search(rf"§{n}\b", text)]
+    if missing:
+        errors.append(f"seções do Core sem ponteiro §N no boot: {missing}")
+    for e in errors:
+        print("FAIL:", e)
+    print(f"boot: {len(boot)} seções integrais, {len(core)} seções do Core, {len(errors)} falhas")
+    return 1 if errors else 0
+
+
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("index", "parity", "fix-index"):
+    if len(argv) != 3 or argv[1] not in ("index", "parity", "fix-index", "boot"):
         print(__doc__)
         return 2
     eos = Path(argv[2])
@@ -110,6 +136,8 @@ def main(argv):
         return cmd_index(eos)
     if argv[1] == "fix-index":
         return cmd_index(eos, fix=True)
+    if argv[1] == "boot":
+        return cmd_boot(eos)
     return cmd_parity(eos)
 
 

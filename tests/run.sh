@@ -421,6 +421,51 @@ t_S12_modulos_banco_e_seguranca() {
     && assert_grep "$sec" "tenant"
 }
 
+# ---------------------------------------------------------------- N10F: state-first e boot enxuto
+# limite de regressão do boot: 70% do boot da base d0fc9c4 (83 979 B, método N10) = 58 785 B
+BOOT_BYTES_MAX=58785
+BOOT_STATE_RULE='PRIMEIRA ação de qualquer tarefa não trivial: grave `.engineering/state/instances/<id>/MISSION.md`'
+BOOT_RESUME_RULE='Retomada ("continue"): leia primeiro `.engineering/state/instances/*/MISSION.md`'
+t_S13_state_first_no_bootloader() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  local f
+  for f in "$T/p/CLAUDE.md" "$T/j/CLAUDE.md" "$T/j/engineering-os/JARVIS_BOOT.md"; do
+    assert_grep "$f" "$BOOT_STATE_RULE" && assert_grep "$f" "$BOOT_RESUME_RULE" || return 1
+  done
+  # a regra de estado vem ANTES de qualquer leitura de política no bootloader gerado
+  local ls lp
+  ls="$(grep -nF -- "$BOOT_STATE_RULE" "$T/p/CLAUDE.md" | head -1 | cut -d: -f1)"
+  lp="$(grep -nE 'JARVIS_BOOT\.md|JARVIS_CORE\.md' "$T/p/CLAUDE.md" | head -1 | cut -d: -f1)"
+  [[ -n "$ls" && -n "$lp" && "$ls" -lt "$lp" ]] || fail_msg "state-first ($ls) não precede a leitura da política ($lp)"
+}
+t_S14_template_mission() {
+  local m="$T/j/engineering-os/templates/MISSION.md" h
+  assert_file "$m" || return 1
+  for h in "PEDIDO DO USUÁRIO (literal)" "PLANO" "PRÓXIMO PASSO" "ARQUIVOS TOCADOS" "STATUS"; do
+    assert_grep "$m" "$h" || return 1; done
+}
+t_S15_add_cria_diretorio_de_instancias() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  [[ -d "$T/p/.engineering/state/instances" ]] || fail_msg "state/instances ausente após add" || return 1
+  assert_grep "$T/p/.engineering/.gitignore" "state/"
+}
+t_S16_boot_enxuto() {
+  mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  local e="$T/j/engineering-os" n
+  assert_file "$e/JARVIS_BOOT.md" || return 1
+  n="$(cat "$T/p/CLAUDE.md" "$e/JARVIS_BOOT.md" "$e/runtime/MODULE_ROUTER.md" | wc -c)"
+  [[ "$n" -le "$BOOT_BYTES_MAX" ]] || fail_msg "boot = $n B > limite $BOOT_BYTES_MAX B" || return 1
+  # Core/Index/Spec deixam de ser leitura integral obrigatória no boot
+  local f; for f in "$T/p/CLAUDE.md" "$T/j/CLAUDE.md" "$e/JARVIS_BOOT.md" "$e/runtime/MODULE_ROUTER.md"; do
+    if grep -nE '(JARVIS_CORE|ENGINEERING_OS_INDEX)\.md.{0,6}(por completo|inteiro)|leia .{0,40}(JARVIS_CORE|ENGINEERING_OS_INDEX)\.md` por completo' "$f"; then
+      fail_msg "${f#"$T"/} ainda manda ler Core/Index inteiros"; return 1; fi
+  done
+  echo "    boot = $n B (limite $BOOT_BYTES_MAX)" > "$T/.note"
+}
+t_S17_boot_tem_81_integral() {
+  python3 -I "$ROOT/tests/check_policy.py" boot "$T/j/engineering-os" >"$T/out" 2>&1 || fail_msg "$(head -12 "$T/out")"
+}
+
 # ---------------------------------------------------------------- N7F: achados da revisão N7R
 # J21/J22 (H1): symlinks dentro de .engineering não podem redirecionar escritas
 t_J21_engineering_symlink_recusado() {
