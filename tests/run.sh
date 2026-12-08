@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# Testes do ENGINEERING OS / JARVIS: script `workspace/jarvis`, `install.sh`,
+# gerador `jarvis new` e verificações estáticas de política.
+#
+#   tests/run.sh                 roda tudo
+#   tests/run.sh J04 G01         roda só os testes cujo id começa com esses prefixos
+#   JARVIS_UNDER_TEST=<dir> tests/run.sh   testa outra árvore do Jarvis (ex.: export do SHA base)
+#
+# Shell puro, sem dependências além de coreutils/git/python3. Cada teste é uma
+# função `t_<ID>_<nome>` que retorna 0 (PASS), 1 (FAIL) ou 77 (SKIP/NOT EXECUTED),
+# para migrar 1:1 para bats-core (`@test`) se ele for instalado.
+#
+# Isolamento: cada teste roda num diretório próprio de `mktemp -d`, com uma
+# CÓPIA do Jarvis, `env -i`, HOME/JARVIS_WORKSPACE temporários e um PATH que só
+# contém as ferramentas listadas em TOOLS + stubs (claude/codex/tmux). Nada toca
+# o registro real (~/.jarvis-workspace), o tmux do host ou o checkout original.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="${JARVIS_UNDER_TEST:-$ROOT}"
+TOOLS=(bash sh env cat mkdir touch awk sed grep readlink dirname basename cp mv rm ln
+       date pwd column printf tr head tail ls mktemp chmod sort git sha256sum find wc
+       cut stat realpath rmdir flock tar xargs comm diff cmp od uname id tee)
+HOST_STRINGS='usekonnex|claudeuser|git-credentials-konnex|whitelabel|whaticket|konnex|/root/'
+
+PASS=0; FAIL=0; SKIP=0; FAILED=(); SKIPPED=()
+T=""            # sandbox do teste atual
+RC=0            # exit code do último run_*
+
+# ---------------------------------------------------------------- harness
+real_tool() { local p; p="$(type -P "$1" 2>/dev/null)" || return 1; printf '%s\n' "$p"; }
+
+new_sandbox() {
+  T="$(mktemp -d "${TMPDIR:-/tmp}/jarvis-test.XXXXXX")"
+  mkdir -p "$T/home" "$T/bin" "$T/j"
+  local t p
+  for t in "${TOOLS[@]}"; do p="$(real_tool "$t")" && ln -s "$p" "$T/bin/$t"; done
+  # cópia do Jarvis sob teste, sem .git nem tests (estado da árvore de trabalho)
+  (cd "$SRC" && tar --exclude=./.git --exclude=./tests --exclude=./profiles/producao -cf - .) | tar -xf - -C "$T/j"
+  # stub de tmux: registra a chamada; has-session falha; list-windows vazio
+  cat > "$T/bin/tmux" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TMUX_LOG"
+case "$1" in has-session) exit 1;; esac
+exit 0
+EOF
+  chmod +x "$T/bin/tmux"
+}
+stub_cli() { local c; for c in "$@"; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; chmod +x "$T/bin/$c"; done; }
+cleanup_sandbox() { [[ -n "$T" && -d "$T" ]] && { chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; }; T=""; }
+
+# roda o jarvis da cópia, ambiente limpo
+run_j() { run_with "$T/j/workspace/jarvis" "$@"; }
+run_with() {
+  local script="$1"; shift
+  env -i HOME="$T/home" JARVIS_WORKSPACE="${WS:-$T/ws}" PATH="$T/bin" LANG=C.UTF-8 \
+      TMUX_LOG="$T/tmux.log" bash "$script" "$@" >"$T/out" 2>"$T/err"
+  RC=$?
+}
+# git dentro do sandbox, sem config do usuário nem hooks
+tgit() { env -i HOME="$T/home" PATH="$T/bin" GIT_CONFIG_NOSYSTEM=1 git -c user.name=t -c user.email=t@t \
+             -c core.hooksPath=/dev/null -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
+
+fail_msg() { echo "    $*" >> "$T/.fail"; return 1; }
+assert_rc()    { [[ "$RC" -eq "$1" ]] || fail_msg "exit=$RC esperado=$1; stderr: $(head -c 300 "$T/err")"; }
+assert_rc_ne0(){ [[ "$RC" -ne 0 ]] || fail_msg "esperava exit≠0, veio 0; stdout: $(head -c 200 "$T/out")"; }
+# recusa do gerador: exit≠0 E mensagem do próprio gerador (evita PASS vacuo por "subcomando desconhecido")
+assert_new_refused(){ assert_rc_ne0 && { grep -qF "erro (new):" "$T/err" || fail_msg "recusa não veio do gerador: $(head -c 200 "$T/err")"; }; }
+assert_file()  { [[ -f "$1" ]] || fail_msg "arquivo ausente: ${1#"$T"/}"; }
+assert_nofile(){ [[ ! -e "$1" && ! -L "$1" ]] || fail_msg "não devia existir: ${1#"$T"/}"; }
+assert_grep()  { grep -qF -- "$2" "$1" 2>/dev/null || fail_msg "'$2' ausente em ${1#"$T"/}"; }
+assert_nogrep(){ ! grep -qF -- "$2" "$1" 2>/dev/null || fail_msg "'$2' não devia estar em ${1#"$T"/}"; }
+count_fixed()  { grep -cF -- "$2" "$1" 2>/dev/null || true; }
+# linha exata no registro (compara strings, sem regex)
+reg_has() { awk -v L="$1" 'BEGIN{L=ENVIRON["L"]} $0==L{f=1} END{exit !f}' L="$1" "${WS:-$T/ws}/projects" 2>/dev/null; }
+reg_lines_for() { awk -F'|' -v n="$1" '$1==n' "${WS:-$T/ws}/projects" 2>/dev/null | wc -l; }
+assert_reg()   { L="$1" awk 'BEGIN{L=ENVIRON["L"]} $0==L{f=1} END{exit !f}' "${WS:-$T/ws}/projects" 2>/dev/null \
+                   || fail_msg "registro sem a linha: $1 :: $(cat "${WS:-$T/ws}/projects" 2>/dev/null | tr '\n' ';')"; }
+
+# ---------------------------------------------------------------- J: workspace/jarvis
+t_J01_add_sem_cli_detectado() {
+  mkdir -p "$T/p"; run_j add "$T/p"
+  assert_rc 0 && assert_file "$T/p/CLAUDE.md" && assert_grep "$T/p/CLAUDE.md" "<!-- JARVIS:BEGIN" \
+    && assert_reg "p|$T/p|producao"
+}
+t_J02_add_com_claude_e_codex() {
+  stub_cli claude codex; mkdir -p "$T/p"; run_j add "$T/p"
+  assert_rc 0 || return 1
+  local f; for f in CLAUDE.md AGENTS.md; do assert_grep "$T/p/$f" "<!-- JARVIS:BEGIN v=1 profile=producao" || return 1; assert_grep "$T/p/$f" "<!-- JARVIS:END -->" || return 1; done
+  local gi="$T/p/.engineering/.gitignore"
+  assert_grep "$gi" "state/" && assert_grep "$gi" "/jarvis" && assert_grep "$gi" "/jarvis.anterior-*" \
+    && assert_grep "$T/p/.engineering/jarvis.lock" "profile=producao"
+}
+t_J03_add_idempotente() {
+  stub_cli claude codex; mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  assert_file "$T/p/.engineering/jarvis.lock" || return 1
+  local f sums1 sums2
+  sums1="$(cd "$T/p" && sha256sum CLAUDE.md AGENTS.md .engineering/.gitignore .engineering/jarvis.lock 2>&1)"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  sums2="$(cd "$T/p" && sha256sum CLAUDE.md AGENTS.md .engineering/.gitignore .engineering/jarvis.lock 2>&1)"
+  [[ "$sums1" == "$sums2" ]] || fail_msg "arquivos mudaram no 2º add"$'\n'"$sums1"$'\n'"$sums2" || return 1
+  [[ "$(reg_lines_for p)" -eq 1 ]] || fail_msg "registro com $(reg_lines_for p) linhas para p"
+}
+t_J04_troca_de_perfil_atualiza_bootloader() {
+  stub_cli claude; mkdir -p "$T/p"; run_j add "$T/p"; assert_rc 0 || return 1
+  run_j profile new lite; assert_rc 0 || return 1
+  run_j add "$T/p" --profile lite; assert_rc 0 || return 1
+  assert_grep "$T/p/CLAUDE.md" "profile=lite" && assert_nogrep "$T/p/CLAUDE.md" "producao" \
+    && [[ "$(count_fixed "$T/p/CLAUDE.md" "<!-- JARVIS:BEGIN")" -eq 1 ]] || fail_msg "bloco não atualizado/duplicado" || return 1
+  assert_grep "$T/p/.engineering/jarvis.lock" "profile=lite" && assert_reg "p|$T/p|lite"
+}
+t_J05_preserva_texto_do_usuario_e_marcador_por_substring() {
+  stub_cli claude; mkdir -p "$T/p"
+  { printf '# Minhas regras\nUse tabs.\n\n'; cat "$T/j/engineering-os/adapters/GENERIC_AGENT_BOOT.md"; } > "$T/p/CLAUDE.md"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  run_j add "$T/p"; assert_rc 0 || return 1
+  assert_grep "$T/p/CLAUDE.md" "Use tabs." && \
+    [[ "$(count_fixed "$T/p/CLAUDE.md" "<!-- JARVIS:BEGIN")" -eq 1 ]] || fail_msg "esperava 1 bloco gerenciado, veio $(count_fixed "$T/p/CLAUDE.md" "<!-- JARVIS:BEGIN")"
+}
+t_J06_nome_com_ponto_nao_sobrescreve() {
+  mkdir -p "$T/x/aXb" "$T/y/a.b"
+  run_j add "$T/x/aXb"; assert_rc 0 || return 1
+  run_j add "$T/y/a.b"; assert_rc 0 || return 1
+  run_j add "$T/y/a.b"; assert_rc 0 || return 1
+  assert_reg "aXb|$T/x/aXb|producao" && assert_reg "a.b|$T/y/a.b|producao"
+}
+t_J07_caminhos_com_caracteres_especiais() {
+  local d n
+  for d in "$T/q&r/p1" "$T/h#h/p2" "$T/sp ace/p3" "$T/b\\s/p4"; do
+    mkdir -p "$d"; n="$(basename "$d")"
+    run_j add "$d"; assert_rc 0 || return 1
+    run_j add "$d"; assert_rc 0 || return 1
+    assert_reg "$n|$d|producao" || return 1
+    [[ "$(reg_lines_for "$n")" -eq 1 ]] || fail_msg "$(reg_lines_for "$n") linhas para $n" || return 1
+  done
+}
+t_J08_caminho_com_pipe_ou_newline_rejeitado() {
+  local d
+  for d in "$T/a|b" "$T/n"$'\n'"l"; do
+    mkdir -p "$d"; run_j add "$d"
+    assert_rc_ne0 || return 1
+    assert_nofile "$d/.engineering" || return 1
+  done
+}
+t_J09_colisao_de_basename() {
+  mkdir -p "$T/c1/app" "$T/c2/app"
+  run_j add "$T/c1/app"; assert_rc 0 || return 1
+  run_j add "$T/c2/app"; assert_rc_ne0 || return 1
+  assert_reg "app|$T/c1/app|producao" || return 1
+  assert_nofile "$T/c2/app/.engineering" || return 1
+  run_j add "$T/c2/app" --name app2; assert_rc 0 || return 1
+  assert_reg "app2|$T/c2/app|producao" && assert_reg "app|$T/c1/app|producao"
+}
+t_J10_perfil_com_traversal_rejeitado() {
+  mkdir -p "$T/p" "$T/esc"
+  run_j add "$T/p" --profile ../../esc; assert_rc_ne0 || return 1
+  run_j add "$T/p" --profile "$T/esc"; assert_rc_ne0 || return 1
+  assert_nofile "$T/p/.engineering" || return 1
+  run_j profile new ../../escaped; assert_rc_ne0 || return 1
+  assert_nofile "$T/escaped" || return 1
+  run_j profile new a/b; assert_rc_ne0 || return 1
+  assert_nofile "$T/j/profiles/a"
+}
+t_J11_recusa_instalar_dentro_do_jarvis() {
+  local before after
+  before="$(cd "$T/j" && find . -path ./profiles -prune -o -print | sort)"
+  run_j add "$T/j"; assert_rc_ne0 || return 1
+  run_j add "$T/j/engineering-os"; assert_rc_ne0 || return 1
+  run_j add "$T/j/workspace"; assert_rc_ne0 || return 1
+  after="$(cd "$T/j" && find . -path ./profiles -prune -o -print | sort)"
+  [[ "$before" == "$after" ]] || fail_msg "árvore do Jarvis mudou: $(diff <(echo "$before") <(echo "$after") | head -5)"
+}
+t_J12_help_sem_efeito_colateral() {
+  WS="$T/ws-novo" run_j --help
+  assert_rc 0 && assert_grep "$T/out" "jarvis add" && assert_nofile "$T/ws-novo"
+}
+t_J13_sem_permissao_nao_deixa_estado_parcial() {
+  mkdir -p "$T/ro" "$T/p"
+  chmod 555 "$T/ro"; run_j add "$T/ro"; chmod 755 "$T/ro"
+  assert_rc_ne0 || return 1; assert_nofile "$T/ro/.engineering" || return 1
+  printf 'meu\n' > "$T/p/CLAUDE.md"; chmod 444 "$T/p/CLAUDE.md"
+  run_j add "$T/p"; chmod 644 "$T/p/CLAUDE.md"
+  assert_rc_ne0 || return 1; assert_nofile "$T/p/.engineering" || return 1
+  [[ ! -s "$T/ws/projects" ]] || fail_msg "registrou apesar do erro: $(cat "$T/ws/projects")"
+}
+t_J14_copy_sem_dados_de_host() {
+  mkdir -p "$T/p"; run_j add "$T/p" --copy; assert_rc 0 || return 1
+  [[ -d "$T/p/.engineering/jarvis" && ! -L "$T/p/.engineering/jarvis" ]] || fail_msg "--copy não criou diretório" || return 1
+  assert_file "$T/p/.engineering/jarvis/JARVIS_CORE.md" || return 1
+  local hits; hits="$(grep -rlE "$HOST_STRINGS" "$T/p/.engineering/jarvis" 2>/dev/null)"
+  [[ -z "$hits" ]] || fail_msg "dados de host copiados: $hits" || return 1
+  assert_grep "$T/p/.engineering/jarvis.lock" "mode=copy"
+}
+t_J15_git_status_do_projeto_so_mostra_versionaveis() {
+  stub_cli claude; mkdir -p "$T/p"; tgit -C "$T/p" init -q
+  run_j add "$T/p"; assert_rc 0 || return 1
+  run_j add "$T/p" --copy; assert_rc 0 || return 1   # gera jarvis.anterior-* também? não deve aparecer
+  local got; got="$(tgit -C "$T/p" status --porcelain --untracked-files=all | sed 's/^?? //' | sort | tr '\n' ' ')"
+  [[ "$got" == ".engineering/.gitignore .engineering/jarvis.lock CLAUDE.md " ]] || fail_msg "git status: $got"
+}
+t_J16_argumentos_invalidos() {
+  mkdir -p "$T/p"
+  run_j add; assert_rc_ne0 || return 1
+  run_j add --bogus "$T/p"; assert_rc_ne0 || return 1
+  run_j add "$T/p" "$T/p"; assert_rc_ne0 || return 1
+  run_j bogus; assert_rc_ne0 || return 1
+  run_j add "$T/nao-existe"; assert_rc_ne0 || return 1
+  run_j add "$T/p" --name 'x|y'; assert_rc_ne0 || return 1
+  assert_nofile "$T/p/.engineering"
+}
+t_J17_install_sh_delega() {
+  stub_cli claude; mkdir -p "$T/p"; run_with "$T/j/install.sh" "$T/p"
+  assert_rc 0 && assert_grep "$T/p/CLAUDE.md" "<!-- JARVIS:BEGIN" && assert_file "$T/p/.engineering/jarvis.lock"
+}
+t_J18_up_sanitiza_nome_da_sessao_tmux() {
+  stub_cli claude; mkdir -p "$T/a.b"; run_j up "$T/a.b" claude
+  assert_rc 0 || return 1
+  assert_grep "$T/tmux.log" "new-session -d -s a_b" || return 1
+  if grep -qE -- '(-s|-t) a\.b' "$T/tmux.log"; then fail_msg "tmux recebeu nome não sanitizado: $(tr '\n' ';' < "$T/tmux.log")"; fi
+}
+t_J19_invocado_por_symlink() {
+  stub_cli claude; mkdir -p "$T/bin2" "$T/p"; ln -s "$T/j/workspace/jarvis" "$T/bin2/jarvis"
+  run_with "$T/bin2/jarvis" add "$T/p"; assert_rc 0 || return 1
+  [[ "$(readlink -f "$T/p/.engineering/jarvis")" == "$(readlink -f "$T/j/engineering-os")" ]] \
+    || fail_msg "política aponta para $(readlink -f "$T/p/.engineering/jarvis")"
+}
+t_J20_sintaxe_e_shellcheck() {
+  local f; for f in workspace/jarvis install.sh; do bash -n "$T/j/$f" || fail_msg "bash -n $f" || return 1; done
+  bash -n "$ROOT/tests/run.sh" || fail_msg "bash -n tests/run.sh" || return 1
+  if type -P shellcheck >/dev/null; then shellcheck -S warning "$T/j/workspace/jarvis" "$T/j/install.sh" >"$T/err" 2>&1 || fail_msg "shellcheck: $(head -c 400 "$T/err")"
+  else echo "    shellcheck não instalado: parte estática NOT EXECUTED" >> "$T/.note"; fi
+}
+
+# ---------------------------------------------------------------- G: jarvis new
+# template-fixture: repositório git com allow-list
+make_template() {  # $1=dir
+  local d="$1"; mkdir -p "$d/src" "$d/docs"
+  tgit init -q "$d"
+  printf '# Base\n' > "$d/README.md"
+  printf 'console.log("ok")\n' > "$d/src/app.js"
+  printf '#!/bin/sh\necho run\n' > "$d/src/run.sh"; chmod +x "$d/src/run.sh"
+  printf 'DATABASE_URL=postgres://app:CHANGE_ME@127.0.0.1:5432/app\nSESSION_SECRET=\n' > "$d/.env.example"
+  printf 'interno\n' > "$d/docs/notas.md"
+  printf '# allow-list do template\nREADME.md\nsrc/\n.env.example\n' > "$d/template.manifest"
+  tgit -C "$d" add -A && tgit -C "$d" commit -q -m init
+}
+tpl_sha() { tgit -C "$1" rev-parse HEAD; }
+
+t_G01_gera_a_partir_do_sha_com_manifest() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  run_j new "$T/out1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  local m="$T/out1/.template-manifest.json"; assert_file "$m" || return 1
+  assert_grep "$m" "\"template_sha\": \"$sha\"" || return 1
+  local got; got="$(cd "$T/out1" && find . -path ./.git -prune -o -type f -print | sed 's#^\./##' | sort | tr '\n' ' ')"
+  [[ "$got" == ".env.example .template-manifest.json README.md src/app.js src/run.sh " ]] || fail_msg "arquivos: $got" || return 1
+  local f h; for f in README.md src/app.js src/run.sh .env.example; do
+    h="$(sha256sum "$T/out1/$f" | cut -d' ' -f1)"; assert_grep "$m" "\"path\": \"$f\", \"sha256\": \"$h\"" || return 1; done
+  [[ -x "$T/out1/src/run.sh" ]] || fail_msg "modo executável perdido"
+}
+t_G02_nao_exporta_arquivos_nao_versionados() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  printf 'SEGREDO=1\n' > "$T/tpl/.env"; printf 'x\n' > "$T/tpl/src/secret.txt"; printf 'mudado\n' >> "$T/tpl/README.md"
+  run_j new "$T/out1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  assert_nofile "$T/out1/.env" && assert_nofile "$T/out1/src/secret.txt" && assert_nogrep "$T/out1/README.md" "mudado"
+}
+t_G03_arvore_suja_sem_ref_aborta() {
+  make_template "$T/tpl"; printf 'x\n' > "$T/tpl/src/novo.js"
+  run_j new "$T/out1" --template "$T/tpl"; assert_new_refused || return 1
+  assert_nofile "$T/out1" && assert_grep "$T/err" "src/novo.js"
+}
+t_G04_segredo_versionado_aborta() {
+  local f
+  for f in .env config/.env.production keys/server.pem db/dump.sql.gz; do
+    cleanup_sandbox; new_sandbox
+    make_template "$T/tpl"; mkdir -p "$T/tpl/$(dirname "$f")"; printf 'x\n' > "$T/tpl/$f"
+    tgit -C "$T/tpl" add -f -A && tgit -C "$T/tpl" commit -q -m segredo
+    run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+    assert_new_refused || { fail_msg "caso $f"; return 1; }
+    assert_nofile "$T/out1" || return 1
+  done
+}
+t_G05_conteudo_com_chave_privada_aborta() {
+  make_template "$T/tpl"
+  printf -- '-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n' > "$T/tpl/src/cfg.js"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m k
+  run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_new_refused && assert_nofile "$T/out1" && assert_nogrep "$T/err" "MIIE"
+}
+t_G06_estado_jarvis_versionado_aborta() {
+  local f
+  for f in .engineering/state/instances/x/SWARM_STATE.md .engineering/jarvis/JARVIS_CORE.md; do
+    cleanup_sandbox; new_sandbox
+    make_template "$T/tpl"; mkdir -p "$T/tpl/$(dirname "$f")"; printf 'x\n' > "$T/tpl/$f"
+    tgit -C "$T/tpl" add -f -A && tgit -C "$T/tpl" commit -q -m estado
+    run_j new "$T/out1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+    assert_new_refused || { fail_msg "caso $f"; return 1; }
+    assert_nofile "$T/out1" || return 1
+  done
+}
+t_G07_destino_invalido() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  mkdir -p "$T/cheio"; printf 'x\n' > "$T/cheio/a"
+  run_j new "$T/cheio" --template "$T/tpl" --ref "$sha"; assert_new_refused || return 1
+  [[ "$(ls -A "$T/cheio")" == "a" ]] || fail_msg "destino não-vazio alterado" || return 1
+  run_j new "$T/tpl/sub" --template "$T/tpl" --ref "$sha"; assert_new_refused || return 1; assert_nofile "$T/tpl/sub" || return 1
+  run_j new "$T/j/novo" --template "$T/tpl" --ref "$sha"; assert_new_refused || return 1; assert_nofile "$T/j/novo" || return 1
+  mkdir -p "$T/vazio"; run_j new "$T/vazio" --template "$T/tpl" --ref "$sha"; assert_rc 0
+}
+t_G08_falha_no_meio_nao_deixa_parcial() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  rm "$T/bin/sha256sum"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/sha256sum"; chmod +x "$T/bin/sha256sum"
+  run_j new "$T/out1" --template "$T/tpl" --ref "$sha"; assert_new_refused || return 1
+  assert_nofile "$T/out1" || return 1
+  local left; left="$(find "$T" -maxdepth 1 -name '.jarvis-new.*')"
+  [[ -z "$left" ]] || fail_msg "staging não limpo: $left"
+}
+t_G09_deterministico() {
+  make_template "$T/tpl"; local sha; sha="$(tpl_sha "$T/tpl")"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  run_j new "$T/o2" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  diff <(grep -v '"generated_at"' "$T/o1/.template-manifest.json") <(grep -v '"generated_at"' "$T/o2/.template-manifest.json") >/dev/null \
+    || fail_msg "manifests diferem: $(diff "$T/o1/.template-manifest.json" "$T/o2/.template-manifest.json" | head -6)"
+}
+t_G10_ref_invalida() {
+  make_template "$T/tpl"
+  run_j new "$T/o1" --template "$T/tpl" --ref deadbeefdeadbeef; assert_new_refused || return 1
+  local tree; tree="$(tgit -C "$T/tpl" rev-parse 'HEAD^{tree}')"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$tree"; assert_new_refused || return 1
+  run_j new "$T/o1" --template "$T/nao-existe" --ref HEAD; assert_new_refused || return 1
+  assert_nofile "$T/o1"
+}
+t_G11_novo_historico_com_um_commit() {
+  make_template "$T/tpl"; printf 'v2\n' >> "$T/tpl/README.md"; tgit -C "$T/tpl" commit -qam v2
+  local sha; sha="$(tpl_sha "$T/tpl")"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$sha"; assert_rc 0 || return 1
+  [[ "$(tgit -C "$T/o1" log --oneline | wc -l)" -eq 1 ]] || fail_msg "histórico: $(tgit -C "$T/o1" log --oneline)" || return 1
+  tgit -C "$T/o1" log -1 --format=%B | grep -qF "Template-SHA: $sha" || fail_msg "commit sem Template-SHA" || return 1
+  [[ -z "$(tgit -C "$T/o1" status --porcelain)" ]] || fail_msg "árvore gerada suja"
+}
+t_G12_sem_template_manifest_aborta() {
+  make_template "$T/tpl"; tgit -C "$T/tpl" rm -q template.manifest && tgit -C "$T/tpl" commit -q -m sem
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_new_refused && assert_nofile "$T/o1" && assert_grep "$T/err" "template.manifest"
+}
+t_G13_symlink_para_fora_aborta() {
+  make_template "$T/tpl"; ln -s ../../../etc/passwd "$T/tpl/src/link"
+  tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m link
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")"
+  assert_new_refused && assert_nofile "$T/o1"
+}
+
+# ---------------------------------------------------------------- S: política (estático)
+S_FILES_CANON=(CLAUDE.md engineering-os/JARVIS_CORE.md engineering-os/runtime/MODULE_ROUTER.md
+  engineering-os/runtime/SPEC_LOOKUP_PROTOCOL.md engineering-os/adapters/AGENTS.md.example
+  engineering-os/adapters/CLAUDE.md.example engineering-os/adapters/GEMINI.md.example
+  engineering-os/adapters/GENERIC_AGENT_BOOT.md engineering-os/BOOTSTRAP_PROMPT.txt engineering-os/README.md)
+t_S01_sem_dados_de_host() {
+  local hits; hits="$(cd "$T/j" && grep -rnE "$HOST_STRINGS" --exclude='*.zip' . 2>/dev/null | cut -c1-120)"
+  [[ -z "$hits" ]] || fail_msg "strings de host:"$'\n'"$hits"
+}
+t_S02_estado_vivo_fora_dos_gabaritos() {
+  local f hits
+  hits="$(cd "$T/j" && grep -rnEi "(maintain|mantenha|initialize|preencha|registre cobertura em)[^.]*runtime/(SWARM_STATE|POLICY_COVERAGE|ROUTING_STATE|ACTIVE_MISSION)" . --include='*.md' --include='*.txt' --include='*.example' 2>/dev/null)"
+  [[ -z "$hits" ]] || fail_msg "instrução de escrever em runtime/:"$'\n'"$hits" || return 1
+  for f in "${S_FILES_CANON[@]}"; do
+    assert_grep "$T/j/$f" "são gabaritos read-only; estado vivo em \`.engineering/state/instances/<id>/\` (privado) e \`.engineering/state/board/\` (compartilhado)" || return 1
+  done
+}
+t_S03_index_bate_com_spec() {
+  python3 -I "$ROOT/tests/check_policy.py" index "$T/j/engineering-os" >"$T/out" 2>&1 || fail_msg "$(tail -5 "$T/out")"
+}
+t_S04_core_e_copia_fiel_da_spec() {
+  python3 -I "$ROOT/tests/check_policy.py" parity "$T/j/engineering-os" >"$T/out" 2>&1 || fail_msg "$(head -12 "$T/out")"
+}
+t_S05_sem_referencia_quebrada() {
+  assert_nogrep "$T/j/engineering-os/modules/code_health.md" "fail-closed rule in the Core"
+}
+t_S06_precedencia_unica_seguranca_no_topo() {
+  local core="$T/j/engineering-os/JARVIS_CORE.md" spec="$T/j/engineering-os/ENGINEERING_OS_SPEC.md"
+  assert_nogrep "$core" "segurança e integridade > intenção explícita" || return 1
+  local f; for f in "$core" "$spec"; do
+    grep -qE '^1\. SAFETY / DATA INTEGRITY / SECURITY / PRIVACY / TENANT ISOLATION$' "$f" || fail_msg "§81 item 1 sem segurança em ${f##*/}" || return 1
+    grep -qE '^2\. EXPLICIT USER INTENT$' "$f" || fail_msg "§81 item 2 em ${f##*/}" || return 1
+  done
+}
+t_S07_tags_do_index() {
+  local idx="$T/j/engineering-os/ENGINEERING_OS_INDEX.md" s
+  for s in "MULTI-TENANCY" "SECRETS" "CREDENTIAL BROKER MODEL"; do
+    grep -E "\| $s \|" "$idx" | grep -q SECURITY || fail_msg "$s sem tag SECURITY" || return 1; done
+  grep -E '\| DOCKER \|' "$idx" | grep -q OPERATIONS || fail_msg "DOCKER sem OPERATIONS" || return 1
+  grep -E '\| DOCKER \|' "$idx" | grep -q DOCUMENTATION && fail_msg "DOCKER ainda DOCUMENTATION"; return $?
+}
+t_S08_fixtures_de_eval() {
+  local i f
+  for i in 1 2 3 4 5 6 7 8; do
+    f="$(ls "$T/j/engineering-os/evals/E-N$i-"*.md 2>/dev/null | head -1)"
+    [[ -n "$f" ]] || fail_msg "fixture E-N$i ausente" || return 1
+    for h in "## PROMPT" "## EXPECTED" "## VERIFY" "STATUS:"; do assert_grep "$f" "$h" || return 1; done
+  done
+}
+t_S09_capability_matrix_virou_gabarito() {
+  assert_nofile "$T/j/engineering-os/runtime/CAPABILITY_MATRIX.md" && assert_file "$T/j/engineering-os/templates/CAPABILITY_MATRIX.md"
+}
+t_S10_auto_swarm_proporcional() {
+  local core="$T/j/engineering-os/JARVIS_CORE.md"
+  assert_grep "$core" "DEVE avaliar e distribuir nós READY independentes quando houver executor livre" \
+    && assert_nogrep "$core" "DEVE distribuir frentes independentes" \
+    && assert_nogrep "$T/j/engineering-os/modules/orchestration.md" "MUST proactively distribute"
+}
+t_S11_deploy_e_branch_remota_com_gate() {
+  local core="$T/j/engineering-os/JARVIS_CORE.md"
+  grep -E '^T0/T1 em UI/texto segue FAST-PATH' "$core" | grep -q "autorização" || fail_msg "fast-path sem gate de autorização" || return 1
+  grep -E '^Higiene Pós-Deploy' "$core" | grep -q "mergead" || fail_msg "higiene sem checagem de merge"
+}
+t_S12_modulos_banco_e_seguranca() {
+  local db="$T/j/engineering-os/modules/database.md" sec="$T/j/engineering-os/modules/security.md"
+  assert_grep "$db" "DATABASE_URL" && assert_grep "$db" "PGHOST" && assert_grep "$db" "migrator" \
+    && assert_grep "$sec" "tenant"
+}
+
+# ---------------------------------------------------------------- runner
+main() {
+  local filters=("$@") fns fn id ok n=0 r
+  mapfile -t fns < <(declare -F | awk '{print $3}' | grep -E '^t_[A-Z][0-9]+_' | sort)
+  echo "# Jarvis tests — árvore: $SRC"
+  for fn in "${fns[@]}"; do
+    id="${fn#t_}"; id="${id%%_*}"
+    if [[ ${#filters[@]} -gt 0 ]]; then ok=0; for f in "${filters[@]}"; do [[ "$id" == "$f"* ]] && ok=1; done; [[ $ok -eq 1 ]] || continue; fi
+    n=$((n+1)); new_sandbox
+    ( set +e; "$fn" ); r=$?
+    if [[ $r -eq 0 ]]; then PASS=$((PASS+1)); echo "ok $n - ${fn#t_}"
+    elif [[ $r -eq 77 ]]; then SKIP=$((SKIP+1)); SKIPPED+=("$id"); echo "ok $n - ${fn#t_} # SKIP"
+    else FAIL=$((FAIL+1)); FAILED+=("$id"); echo "not ok $n - ${fn#t_}"; [[ -f "$T/.fail" ]] && cat "$T/.fail"; fi
+    [[ -f "$T/.note" ]] && cat "$T/.note"
+    cleanup_sandbox
+  done
+  echo "1..$n"
+  echo "# PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
+  [[ $FAIL -eq 0 ]] || echo "# FAILED: ${FAILED[*]}"
+  [[ $FAIL -eq 0 ]]
+}
+main "$@"
