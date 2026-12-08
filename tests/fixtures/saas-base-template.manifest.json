@@ -28,7 +28,15 @@
     {"file": "apps/api/test/integration/auth.int.spec.ts", "literal": "toBe('Base SaaS')", "with": "toBe('{{name}}')", "count": 1}
   ],
   "secret_scan_exempt": [
-    {"file": "apps/api/src/config/env.spec.ts", "count": 6, "reason": "senhas falsas de teste (x1, x2, x3, x, SEGREDO) em URLs de 127.0.0.1/db.example.com"}
+    {"file": "apps/api/src/config/env.spec.ts", "count": 6, "reason": "senhas falsas de teste (x1, x2, x3, x, SEGREDO) em URLs de 127.0.0.1/db.example.com",
+     "fingerprints": [
+       "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+       "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+       "844b69c4d54cc264bc2dadb6bb70f53bc123beafc0f58d81ed8cd4a07c24a5a7",
+       "844ecc08164e2eab27634a9adee1afa6599e589570e719784e080ce747fc0e45",
+       "ec31682fde561917952ff78a7a8adeffd0febc372dd26871916c46c630381b45",
+       "fb84e790e86cf5109799428336eaa797e4f5734897bbf0d166edfae288570a74"
+     ]}
   ],
   "post_generate": {
     "commands": ["npm ci"],

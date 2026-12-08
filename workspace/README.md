@@ -50,8 +50,12 @@ com `--manifest <arquivo.json>` (fica registrado como `manifest_source: external
   `dir/` casa em qualquer profundidade); a deny-list embutida continua valendo e aborta;
 - `replacements`: troca do nome do produto **só** nos pontos declarados — `{file, literal, with, count}`,
   substituição literal com contagem exata (`{{slug}}`, `{{name}}`); se o template divergir, aborta;
-- `secret_scan_exempt`: `{file, count, reason}` só para arquivos de teste com credenciais falsas,
-  com contagem exata; padrões fortes (chave privada, `ghp_`, `AKIA`…) nunca são isentos;
+- `secret_scan_exempt`: `{file, count, reason}` + **exatamente um** pin, só para arquivos de teste com
+  credenciais falsas: `sha256` (do arquivo como está no template, conferido antes das substituições) ou
+  `fingerprints` (sha256 de cada valor de credencial encontrado, exatamente `count` itens). Contagem
+  diferente, arquivo/valor alterado com a mesma contagem, isenção sem pin ou sem ocorrência: aborta.
+  Padrões fortes (chave privada, `ghp_`, `AKIA`…) nunca são isentos. Fingerprint de um valor:
+  `printf '%s' '<valor>' | sha256sum`;
 - `post_generate`: `commands` e `user_steps`, só impressos e registrados, nunca executados.
 
 `--name` (slug: `a-z0-9-`, 2–40) e `--product-name` (letras, números, espaço, `.`, `-`; 2–40)

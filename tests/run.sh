@@ -808,8 +808,8 @@ EOF
 # G31 (N10R2/M, probe do Codex): isenção fixada no conteúdo — senha trocada com a MESMA contagem é recusada;
 # pin por sha256 do arquivo; isenção sem pin, com pin desconhecido ou desatualizada é recusada
 t_G31_isencao_fixada_no_conteudo() {
-  make_template_json "$T/tpl"; mkdir -p "$T/tpl/tests"
-  local spec="$T/tpl/tests/config.spec.ts" mf="$T/tpl/template.manifest.json"
+  make_template_json "$T/tpl"; mkdir -p "$T/tpl/apps/api/test"
+  local spec="$T/tpl/apps/api/test/config.spec.ts" mf="$T/tpl/template.manifest.json"
   printf "export const testUrl = 'postgresql://test:fixture-password-original@127.0.0.1/test';\n" > "$spec"
   tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m fx
   setex() { python3 -I - "$mf" "$1" <<'EOF'
@@ -819,29 +819,29 @@ json.dump(d, open(sys.argv[1], "w"), indent=2)
 EOF
   tgit -C "$T/tpl" commit -qam ex; }
   # 1) fingerprints do valor revisado -> aceita
-  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"fingerprints\":[\"$(fp fixture-password-original)\"]}"
+  setex "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"fingerprints\":[\"$(fp fixture-password-original)\"]}"
   run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
   grep -q "$(fp fixture-password-original)" "$T/o1/.template-manifest.json" || fail_msg "pin não registrado no manifest gerado" || return 1
   # 2) senha trocada, mesma contagem -> recusa (probe do Codex)
   printf "export const testUrl = 'postgresql://test:SYNTHETIC_CHANGED_SENSITIVE_VALUE_234@127.0.0.1/test';\n" > "$spec"; tgit -C "$T/tpl" commit -qam troca
   run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o2" || return 1
   # 3) pin por sha256 do arquivo (como está no template) -> aceita; arquivo muda, mesma contagem -> recusa
-  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\"}"
+  setex "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":1,\"reason\":\"fixture\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\"}"
   run_j new "$T/o3" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
   printf "export const testUrl = 'postgresql://test:outra-senha-qualquer@127.0.0.1/test';\n" > "$spec"; tgit -C "$T/tpl" commit -qam troca2
   run_j new "$T/o4" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o4" || return 1
   # 4) isenção sem pin (formato antigo), com os dois pins, chave desconhecida ou fingerprints != count -> manifesto recusado
   local bad
-  for bad in '{"file":"tests/config.spec.ts","count":1,"reason":"fixture"}' \
-             "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
-             "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"],\"allow\":true}" \
-             "{\"file\":\"tests/config.spec.ts\",\"count\":2,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
-             '{"file":"tests/config.spec.ts","count":1,"reason":"f","sha256":"abc"}'; do
+  for bad in '{"file":"apps/api/test/config.spec.ts","count":1,"reason":"fixture"}' \
+             "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"sha256\":\"$(sha256sum "$spec" | cut -c1-64)\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
+             "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"],\"allow\":true}" \
+             "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":2,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}" \
+             '{"file":"apps/api/test/config.spec.ts","count":1,"reason":"f","sha256":"abc"}'; do
     setex "$bad"
     run_j new "$T/o5" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o5" || { fail_msg "aceitou: $bad"; return 1; }
   done
   # 5) isenção desatualizada (arquivo isento sem ocorrência) -> recusa
-  setex "{\"file\":\"tests/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}"
+  setex "{\"file\":\"apps/api/test/config.spec.ts\",\"count\":1,\"reason\":\"f\",\"fingerprints\":[\"$(fp outra-senha-qualquer)\"]}"
   printf "export const ok = 1;\n" > "$spec"; tgit -C "$T/tpl" commit -qam limpo
   run_j new "$T/o6" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_new_refused && assert_nofile "$T/o6"
 }

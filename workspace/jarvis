@@ -517,35 +517,39 @@ json_str_ok() { [[ "$1" != *'"'* && "$1" != *'\'* && ! "$1" =~ [[:cntrl:]] ]]; }
 is_placeholder() { [[ "${1,,}" =~ $PLACEHOLDER_RE ]] || [[ "$1" == '${'*'}' ]]; }
 manifest_entry_ok() { [[ "$1" != /* && "/$1/" != */../* ]]; }
 # varredura de segredos em TODO arquivo exportado, inclusive binário (grep -a); só imprime nomes.
-# Saída: "S<TAB>arquivo" (padrão forte: nunca isentável) e "W<TAB>arquivo" por ocorrência heurística
-# (credencial em URL / atribuição CHAVE=valor), que um arquivo de TESTE pode isentar com contagem exata.
+# Saída: "S<TAB>arquivo" (padrão forte: nunca isentável) e "W<TAB>arquivo<TAB>fingerprint" por ocorrência heurística
+# (credencial em URL / atribuição CHAVE=valor; fingerprint = sha256 do valor), que um arquivo de TESTE pode isentar
+# só com contagem exata E pin do conteúdo (sha256 do arquivo ou fingerprints exatos).
 scan_secrets() {  # dir
   local dir="$1" f m v
   ( cd "$dir" && grep -ralE -e "$SECRET_RE" . 2>/dev/null || true ) | sed 's/^/S\t/'
   ( cd "$dir" && grep -raoE --null -e "$URL_CRED_RE" . 2>/dev/null || true ) |
     while IFS= read -r -d '' f && IFS= read -r m; do
       v="${m#*://}"; v="${v#*:}"; v="${v%@}"
-      if ! is_placeholder "$v"; then printf 'W\t%s\n' "$f"; fi
+      if ! is_placeholder "$v"; then printf 'W\t%s\t%s\n' "$f" "$(printf '%s' "$v" | sha256sum | cut -c1-64)"; fi
     done
   ( cd "$dir" && grep -raoE --null -e "$KEY_ASSIGN_RE" . 2>/dev/null || true ) |
     while IFS= read -r -d '' f && IFS= read -r m; do
       v="${m#*=}"; v="${v%%[[:space:]]#*}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
       v="${v%$'\r'}"; [[ "$v" == \"*\" || "$v" == \'*\' ]] && v="${v:1:${#v}-2}"
-      if [[ ${#v} -ge 8 ]] && ! is_placeholder "$v"; then printf 'W\t%s\n' "$f"; fi
+      if [[ ${#v} -ge 8 ]] && ! is_placeholder "$v"; then printf 'W\t%s\t%s\n' "$f" "$(printf '%s' "$v" | sha256sum | cut -c1-64)"; fi
     done
   return 0
 }
-secret_hits() {  # dir -> arquivos reprovados, considerando EXEMPT_FILE/EXEMPT_COUNT
-  local k f i ok
-  declare -A weak=()
-  while IFS=$'\t' read -r k f; do
+secret_hits() {  # dir -> arquivos reprovados, considerando EXEMPT_FILE/COUNT + pin (EXEMPT_FP ou EXEMPT_SHA/EXEMPT_SHAOK)
+  local k f h i ok fps
+  declare -A weak=() fp=()
+  while IFS=$'\t' read -r k f h; do
     [[ -n "$f" ]] || continue
-    if [[ "$k" == S ]]; then printf '%s\n' "$f"; else weak["$f"]=$(( ${weak["$f"]:-0} + 1 )); fi
+    if [[ "$k" == S ]]; then printf '%s\n' "$f"; else weak["$f"]=$(( ${weak["$f"]:-0} + 1 )); fp["$f"]+="${h:-?}"$'\n'; fi
   done < <(scan_secrets "$1")
   for f in "${!weak[@]}"; do
-    ok=0
+    ok=0; fps="$(printf '%s' "${fp[$f]}" | LC_ALL=C sort | tr '\n' , | sed 's/,$//')"
     for i in "${!EXEMPT_FILE[@]}"; do
-      [[ "./${EXEMPT_FILE[$i]}" == "$f" && "${EXEMPT_COUNT[$i]}" -eq "${weak[$f]}" ]] && ok=1
+      [[ "./${EXEMPT_FILE[$i]}" == "$f" && "${EXEMPT_COUNT[$i]}" -eq "${weak[$f]}" ]] || continue
+      # sem pin não há isenção: contagem sozinha deixa trocar o valor da credencial
+      if [[ -n "${EXEMPT_FP[$i]:-}" && "${EXEMPT_FP[$i]}" == "$fps" ]]; then ok=1
+      elif [[ -n "${EXEMPT_SHA[$i]:-}" && "${EXEMPT_SHAOK[$i]:-0}" == 1 ]]; then ok=1; fi
     done
     [[ $ok -eq 1 ]] || printf '%s\n' "$f"
   done
@@ -592,12 +596,19 @@ def load(p):
     if not isinstance(ex, list): fail("secret_scan_exempt deve ser lista")
     TESTF = re.compile(r"(^|/)(test|tests|__tests__)/|\.(spec|test)\.[A-Za-z0-9]+$")
     for i, e in enumerate(ex):
-        if not isinstance(e, dict) or set(e) != {"file","count","reason"}: fail("secret_scan_exempt[%d] precisa de file, count, reason" % i)
+        if not isinstance(e, dict) or len(set(e) & {"sha256","fingerprints"}) != 1 or set(e) - {"sha256","fingerprints"} != {"file","count","reason"}:
+            fail("secret_scan_exempt[%d] precisa de file, count, reason e exatamente um pin: sha256 (do arquivo) ou fingerprints (sha256 de cada valor)" % i)
         f, c = e["file"], e["count"]
         if not (isinstance(f, str) and f and not f.startswith("/") and ".." not in f.split("/") and "\t" not in f and "\n" not in f): fail("secret_scan_exempt[%d].file inválido" % i)
         if not TESTF.search(f): fail("secret_scan_exempt[%d]: só arquivos de teste podem ser isentos (%s)" % (i, f))
         if not (isinstance(c, int) and not isinstance(c, bool) and c >= 1): fail("secret_scan_exempt[%d].count deve ser inteiro >= 1" % i)
         if not (isinstance(e["reason"], str) and e["reason"].strip()): fail("secret_scan_exempt[%d].reason vazio" % i)
+        HEX = re.compile(r"[0-9a-f]{64}")
+        if "sha256" in e and not (isinstance(e["sha256"], str) and HEX.fullmatch(e["sha256"])): fail("secret_scan_exempt[%d].sha256 deve ter 64 hex minúsculos" % i)
+        if "fingerprints" in e:
+            fp = e["fingerprints"]
+            if not (isinstance(fp, list) and len(fp) == c and all(isinstance(x, str) and HEX.fullmatch(x) for x in fp)):
+                fail("secret_scan_exempt[%d].fingerprints deve listar exatamente count sha256 (64 hex)" % i)
     pg = d.get("post_generate", {})
     if not isinstance(pg, dict) or set(pg) - {"commands","user_steps"}: fail("post_generate inválido")
     for k in ("commands","user_steps"):
@@ -614,7 +625,7 @@ if mode == "parse":
         for x in v: print("%s\t%s" % (k, x))
     for x in pg.get("commands", []): print("post\t" + x)
     for x in pg.get("user_steps", []): print("user\t" + x)
-    for e in ex: print("exempt\t%s\t%d" % (e["file"], e["count"]))
+    for e in ex: print("exempt\t%s\t%d\t%s\t%s" % (e["file"], e["count"], e.get("sha256", "-"), ",".join(sorted(e.get("fingerprints", []))) or "-"))
     sys.exit(0)
 if mode == "apply":
     tree, slug, name = sys.argv[3], sys.argv[4], sys.argv[5]
@@ -734,8 +745,8 @@ cmd_new() {
 
   # --- allow-list do template: template.manifest.json (ou --manifest) > template.manifest (legado) ---
   local manifest_txt mkind="" msource="" mjson="$stage/manifest.json"
-  ALLOW=(); LARGE=(); EXCL=(); POST=(); USTEPS=(); EXEMPT_FILE=(); EXEMPT_COUNT=()
-  local line
+  ALLOW=(); LARGE=(); EXCL=(); POST=(); USTEPS=(); EXEMPT_FILE=(); EXEMPT_COUNT=(); EXEMPT_SHA=(); EXEMPT_FP=(); EXEMPT_SHAOK=()
+  local line esha efp
   if [[ -n "$ext_manifest" ]]; then
     cp -- "$ext_manifest" "$mjson" || die_new "falha ao ler $ext_manifest"; mkind=json; msource=external
   elif sgit -C "$src" cat-file blob "$sha:template.manifest.json" > "$mjson" 2>/dev/null; then
@@ -744,12 +755,13 @@ cmd_new() {
   if [[ "$mkind" == json ]]; then
     have python3 || die_new "template.manifest.json exige python3"
     local parsed k v c; parsed="$(manifest_py parse "$mjson")" || exit 1
-    while IFS=$'\t' read -r k v c; do
+    while IFS=$'\t' read -r k v c esha efp; do
       case "$k" in
         include|large|exclude) manifest_entry_ok "$v" || die_new "template.manifest.json: entrada inválida '$v'"
           case "$k" in include) ALLOW+=("$v");; large) LARGE+=("$v");; exclude) EXCL+=("$v");; esac;;
         post) POST+=("$v");; user) USTEPS+=("$v");;
-        exempt) json_str_ok "$v" || die_new "secret_scan_exempt: caminho não suportado"; EXEMPT_FILE+=("$v"); EXEMPT_COUNT+=("$c");;
+        exempt) json_str_ok "$v" || die_new "secret_scan_exempt: caminho não suportado"; EXEMPT_FILE+=("$v"); EXEMPT_COUNT+=("$c")
+          [[ "$esha" == - ]] && esha=""; [[ "$efp" == - ]] && efp=""; EXEMPT_SHA+=("$esha"); EXEMPT_FP+=("$efp"); EXEMPT_SHAOK+=(0);;
       esac
     done <<< "$parsed"
     [[ -n "$slug" ]] || slug="$base"
@@ -832,6 +844,15 @@ cmd_new() {
 
   # --- nome do produto: só os placeholders declarados, com contagem exata ---
   local nrep=0
+  # pin sha256 das isenções: conferido no arquivo como veio do template, ANTES das substituições
+  local ei ef
+  for ei in "${!EXEMPT_FILE[@]}"; do
+    [[ -n "${EXEMPT_SHA[$ei]}" ]] || continue
+    ef="$tree/${EXEMPT_FILE[$ei]}"
+    [[ -f "$ef" && ! -L "$ef" ]] || die_new "secret_scan_exempt: ${EXEMPT_FILE[$ei]} ausente do export (isenção desatualizada)"
+    [[ "$(sha256sum < "$ef" | cut -c1-64)" == "${EXEMPT_SHA[$ei]}" ]] || die_new "secret_scan_exempt: ${EXEMPT_FILE[$ei]} mudou desde a revisão (sha256 diferente do manifesto); revise o arquivo e atualize o pin"
+    EXEMPT_SHAOK[$ei]=1
+  done
   if [[ "$mkind" == json ]]; then nrep="$(manifest_py apply "$mjson" "$tree" "$slug" "$pname")" || exit 1; fi
 
   # --- varredura de conteúdo por segredos (não imprime o conteúdo) ---
@@ -861,7 +882,9 @@ cmd_new() {
       printf '  "product": {"slug": "%s", "name": "%s"},\n' "$slug" "$pname"
       printf '  "replacements_applied": %s,\n' "$nrep"
       printf '  "secret_scan_exempt": ['; local j
-      for j in "${!EXEMPT_FILE[@]}"; do [[ $j -eq 0 ]] || printf ', '; printf '{"file": "%s", "count": %s}' "${EXEMPT_FILE[$j]}" "${EXEMPT_COUNT[$j]}"; done
+      for j in "${!EXEMPT_FILE[@]}"; do [[ $j -eq 0 ]] || printf ', '; printf '{"file": "%s", "count": %s' "${EXEMPT_FILE[$j]}" "${EXEMPT_COUNT[$j]}"
+        if [[ -n "${EXEMPT_SHA[$j]}" ]]; then printf ', "sha256": "%s"}' "${EXEMPT_SHA[$j]}"
+        else printf ', "fingerprints": ["%s"]}' "${EXEMPT_FP[$j]//,/\", \"}"; fi; done
       printf '],\n'
       printf '  "post_generate": {"commands": ['; local i
       for i in "${!POST[@]}"; do [[ $i -eq 0 ]] || printf ', '; printf '"%s"' "${POST[$i]}"; done
