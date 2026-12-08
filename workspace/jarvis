@@ -309,7 +309,7 @@ cmd_add() {
   # o Jarvis só escreve DENTRO do projeto: nada em .engineering pode ser symlink (exceto a política, gerenciada)
   local eng="$target/.engineering" x
   [[ ! -L "$eng" ]] || die "$eng é um symlink ($(readlink "$eng")); recusa por segurança — use um diretório real"
-  for x in state state/instances state/board backups .gitignore jarvis.lock; do
+  for x in state state/instances state/board state/sessions backups hooks .gitignore jarvis.lock; do
     [[ ! -L "$eng/$x" ]] || die "$eng/$x é um symlink; recusa por segurança"
   done
 
@@ -352,7 +352,7 @@ cmd_add() {
   done
   local gi="$eng/.gitignore" line
   cp "$gi" "$prep/gi" 2>/dev/null || : > "$prep/gi"
-  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*' '/backups/'; do
+  for line in 'state/' '/jarvis' '/jarvis.anterior-*' '/jarvis.staging-*' '/.jarvis-add.*' '/backups/' '/hooks/'; do
     grep -qxF -- "$line" "$prep/gi" || printf '%s\n' "$line" >> "$prep/gi"
   done
   printf '# gerado por jarvis add; não editar à mão\nprofile=%s\nmode=%s\njarvis_commit=%s\nboot_version=%s\n' \
@@ -400,10 +400,56 @@ cmd_add() {
     echo "  bootloader ok em $(basename "$f") (cli: $cli, perfil: $profile)"
   done
 
+  # lease do executor (H2-bis): hooks SessionStart/SessionEnd do Claude Code registram INSTANCE + PID + host
+  local c; for c in "${clis[@]}"; do [[ "$c" == claude ]] && install_session_hooks "$target" "$work"; done
+
   reg_put "$name" "$target" "$profile"
   rm -rf -- "$work" "$prep"; CLEANUP_DIR=""; CLEANUP_DIR2=""
   echo "registrado como '$name' (perfil: $profile). Rode uma vez no projeto:"
   echo "  \"Leia .engineering/jarvis/BOOTSTRAP_PROMPT.txt e adapte o ENGINEERING OS a este repositório.\""
+}
+# hooks locais (não versionados): wrapper em .engineering/hooks/ + merge idempotente em .claude/settings.local.json.
+# Nunca sobrescreve JSON inválido/symlink do usuário: avisa e segue (liveness fica desconhecida -> ASK, conservador).
+SETTINGS_MERGE_PY='
+import json, sys, os
+path, tmp = sys.argv[1], sys.argv[2]
+d = {}
+if os.path.exists(path):
+    d = json.load(open(path, encoding="utf-8"))
+    if not isinstance(d, dict): raise ValueError("raiz não é objeto")
+hooks = d.setdefault("hooks", {})
+if not isinstance(hooks, dict): raise ValueError("hooks não é objeto")
+for ev, arg in (("SessionStart", "start"), ("SessionEnd", "end")):
+    lst = hooks.setdefault(ev, [])
+    if not isinstance(lst, list): raise ValueError(ev + " não é lista")
+    lst[:] = [m for m in lst if not (isinstance(m, dict) and any("jarvis-session" in str(h.get("command", "")) for h in m.get("hooks", []) if isinstance(h, dict)))]
+    lst.append({"hooks": [{"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.engineering/hooks/jarvis-session " + arg + " --cli claude"}]})
+open(tmp, "w", encoding="utf-8").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+'
+local_exclude() {  # $1=projeto $2=padrão — ignora só neste clone (.git/info/exclude, nunca versionado)
+  have git || return 0
+  local ex; ex="$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null)" || return 0
+  [[ -n "$ex" && ! -L "$ex" ]] || return 0
+  mkdir -p "$(dirname "$ex")"
+  grep -qxF -- "$2" "$ex" 2>/dev/null || printf '%s\n' "$2" >> "$ex"
+}
+install_session_hooks() {  # $1=projeto $2=dir de trabalho
+  local t="$1" work="$2" h="$1/.engineering/hooks" s="$1/.claude/settings.local.json"
+  mkdir -p "$h"
+  printf '#!/bin/sh\n# gerado por jarvis add: registra o executor da sessão (lease) e lista as missões retomáveis\n[ -x %q ] || exit 0\nexec %q session "$@"\n' \
+    "$SELF" "$SELF" > "$work/hook"
+  install_file "$work/hook" "$h/jarvis-session"; chmod 755 "$h/jarvis-session"
+  if ! have python3; then echo "aviso: python3 ausente; hooks de sessão não instalados (missões alheias viram ASK)" >&2; return 0; fi
+  if [[ -L "$1/.claude" || -L "$s" ]]; then echo "aviso: $s é symlink; hooks de sessão não instalados" >&2; return 0; fi
+  mkdir -p "$1/.claude"
+  local_exclude "$1" '/.claude/settings.local.json'
+  if ! python3 -I -c "$SETTINGS_MERGE_PY" "$s" "$work/settings" 2>/dev/null; then
+    echo "aviso: $s inválido; não foi alterado — hooks de sessão não instalados (missões alheias viram ASK)" >&2; return 0
+  fi
+  if [[ -f "$s" ]] && cmp -s "$work/settings" "$s"; then return 0; fi
+  local new=0; [[ -e "$s" ]] || new=1
+  install_file "$work/settings" "$s"; [[ "$new" -eq 1 ]] && chmod 600 "$s"
+  echo "  hooks de sessão instalados em .claude/settings.local.json"
 }
 prune_backups() {  # mantém só os MAX_BACKUPS mais recentes de jarvis.anterior-*
   local eng="$1" old
@@ -752,51 +798,182 @@ cmd_ls() {
   tmux ls 2>/dev/null || echo "  (nenhuma)"
 }
 
-# ---- missions: quais MISSION.md um "continue" pode retomar (regra de JARVIS_BOOT.md, STATE-FIRST) ----
-# RESUME = retomável sem perguntar; CLAIMABLE = só com pedido explícito do usuário + CLAIMED_BY; ASK = listar e perguntar.
-# exit 0: exatamente 1 RESUME; 1: nenhuma; 2: mais de uma (ambíguo: listar, não escolher).
-MISSIONS_PY='
-import sys, os, re, glob
-from datetime import datetime, timezone, timedelta
-proj, owner, now = sys.argv[1], sys.argv[2], sys.argv[3]
-def ts(v):
-    try: return datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except Exception: return None
-now = ts(now) if now else datetime.now(timezone.utc)
-STALE = timedelta(hours=2)
-rows = []
-for f in sorted(glob.glob(os.path.join(proj, ".engineering/state/instances/*/MISSION.md"))):
-    inst = os.path.basename(os.path.dirname(f)); kv = {}
-    for l in open(f, encoding="utf-8", errors="replace"):
-        m = re.match(r"^([A-Z_]+):\s*(.*?)\s*$", l)
-        if m and m.group(1) not in kv: kv[m.group(1)] = m.group(2)
-    st = kv.get("STATUS", "").split("|")[0].strip().upper(); own = kv.get("OWNER", ""); up = ts(kv.get("UPDATED_AT", ""))
-    if st == "DONE": continue
+# ---- missions / session: retomada por OWNER + EXECUTOR com lease (regra de JARVIS_BOOT.md, STATE-FIRST) ----
+# OWNER (<cli>@<projeto>) é a identidade ESTÁVEL da missão; o EXECUTOR é a INSTANCE que a executa agora.
+# Lease do executor = registro de sessão em .engineering/state/sessions/<INSTANCE>.env (PID + start-time do processo
+# do CLI + HOST), escrito pelo hook SessionStart e encerrado pelo SessionEnd. Morte só é PROVADA por: sessão encerrada,
+# ou processo ausente / start-time diferente (PID reutilizado) no MESMO host. Sem prova -> liveness desconhecida -> ASK.
+# Saídas: RESUME = retomável sem perguntar; CLAIMABLE = só com --claim explícito (e, se não for HANDOFF, pedido do
+# usuário); ASK = listar e perguntar. exit 0: exatamente 1 RESUME; 1: nenhuma; 2: mais de uma; 3: claim recusado.
+JSTATE_PY='
+import sys, os, re, glob, json, socket, fcntl
+from datetime import datetime, timezone
+def now_iso(): return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+HOST = socket.gethostname()
+def kv_file(path, sep):
+    out = {}
+    try:
+        for l in open(path, encoding="utf-8", errors="replace"):
+            m = re.match(r"^([A-Z_]+)" + sep + r"\s*(.*?)\s*$", l.rstrip("\n"))
+            if m and m.group(1) not in out: out[m.group(1)] = m.group(2)
+    except OSError: return None
+    return out
+def pid_start(pid):
+    try: t = open("/proc/%s/stat" % pid).read()
+    except OSError: return None
+    return t[t.rindex(")") + 2:].split()[19]
+def liveness(proj, inst, me):
+    if me and inst == me: return "self", "é a sua própria instância"
+    rec = kv_file(os.path.join(proj, ".engineering/state/sessions", inst + ".env"), "=")
+    if rec is None: return "unknown", "liveness desconhecida: sem registro de sessão de %s" % inst
+    if rec.get("ENDED_AT"): return "dead", "sessão %s encerrada em %s" % (inst, rec["ENDED_AT"])
+    if rec.get("HOST") != HOST: return "unknown", "liveness desconhecida: executor em outro host (%s)" % rec.get("HOST")
+    pid = rec.get("PID", "")
+    if not re.fullmatch(r"\d+", pid): return "unknown", "liveness desconhecida: PID não registrado"
+    st = pid_start(pid)
+    if st is None: return "dead", "processo %s de %s terminou" % (pid, inst)
+    if st != rec.get("PID_START"): return "dead", "PID %s reutilizado (start-time diferente): %s terminou" % (pid, inst)
+    return "alive", "executor %s vivo (PID %s)" % (inst, pid)
+def missions(proj):
+    for f in sorted(glob.glob(os.path.join(proj, ".engineering/state/instances/*/MISSION.md"))):
+        yield os.path.basename(os.path.dirname(f)), f, kv_file(f, ":") or {}
+def evaluate(proj, d, kv, owner, me):
+    st = kv.get("STATUS", "").split("|")[0].strip().split()[0].upper() if kv.get("STATUS", "").strip() else ""
+    own, inst = kv.get("OWNER", ""), kv.get("INSTANCE", "") or d
+    if st == "DONE": return None
     if not own or st not in ("ACTIVE", "PAUSED", "BLOCKED", "HANDOFF", "CANCELLED"):
-        rows.append(("ASK", inst, "sem OWNER/STATUS válidos: tratar como evidência")); continue
-    if st == "HANDOFF": rows.append(("RESUME", inst, "HANDOFF (liberada por %s)" % own)); continue
-    if st in ("PAUSED", "BLOCKED", "CANCELLED"): rows.append(("ASK", inst, "%s de %s: nunca por recência" % (st, own))); continue
-    if own == owner: rows.append(("RESUME", inst, "ACTIVE do mesmo OWNER")); continue
-    if up and now - up > STALE: rows.append(("CLAIMABLE", inst, "ACTIVE de %s parada desde %s: só com pedido do usuário + CLAIMED_BY" % (own, kv.get("UPDATED_AT")))); continue
-    rows.append(("ASK", inst, "ACTIVE de outro OWNER (%s), possivelmente vivo" % own))
-for r in rows: print("%s %s %s" % r)
-n = sum(1 for r in rows if r[0] == "RESUME")
-sys.exit(0 if n == 1 else (2 if n > 1 else 1))
+        return "ASK", "sem OWNER/STATUS válidos: tratar como evidência"
+    if st in ("PAUSED", "BLOCKED", "CANCELLED"): return "ASK", "%s de %s: nunca por recência" % (st, own)
+    if st == "HANDOFF":
+        return ("RESUME", "HANDOFF do próprio OWNER") if own == owner else ("CLAIMABLE", "HANDOFF de %s: assumir só com --claim" % own)
+    state, why = liveness(proj, inst, me)
+    if state == "self": return "RESUME", why
+    if state != "dead": return "ASK", why
+    return ("RESUME", "ACTIVE do próprio OWNER; " + why) if own == owner else ("CLAIMABLE", "ACTIVE de %s; %s; só com pedido do usuário + --claim" % (own, why))
+def cmd_missions(proj, owner, me, quiet=False):
+    rows = []
+    for d, f, kv in missions(proj):
+        r = evaluate(proj, d, kv, owner, me)
+        if r: rows.append((r[0], d, r[1]))
+    for r in rows: print("%s %s %s" % r)
+    n = sum(1 for r in rows if r[0] == "RESUME")
+    return 0 if n == 1 else (2 if n > 1 else 1)
+def cmd_claim(proj, owner, me, target, reason):
+    if not me: print("erro: --claim exige --instance <sua instância>", file=sys.stderr); return 3
+    mdir = os.path.join(proj, ".engineering/state/instances", target); f = os.path.join(mdir, "MISSION.md")
+    if not os.path.isfile(f) or os.path.islink(f): print("erro: missão %s não encontrada" % target, file=sys.stderr); return 3
+    with open(os.path.join(mdir, ".claim.lock"), "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        kv = kv_file(f, ":") or {}
+        r = evaluate(proj, target, kv, owner, me)
+        if not r or r[0] not in ("RESUME", "CLAIMABLE"):
+            print("claim recusado: %s" % (r[1] if r else "missão DONE"), file=sys.stderr); return 3
+        if kv.get("INSTANCE") == me and kv.get("CLAIMED_BY") == me: print("já é sua: %s" % target); return 0
+        prev_owner = kv.get("OWNER", ""); ts = now_iso()
+        newv = {"INSTANCE": me, "STATUS": "ACTIVE", "UPDATED_AT": ts, "CLAIMED_BY": me, "CLAIMED_AT": ts,
+                "CLAIM_REASON": (reason or "retomada (%s)" % r[1]).replace("\n", " ")[:200], "OWNER": owner}
+        if prev_owner != owner: newv["PREVIOUS_OWNER"] = prev_owner
+        lines = open(f, encoding="utf-8").read().split("\n"); seen = set(); out = []
+        for l in lines:
+            m = re.match(r"^([A-Z_]+):", l)
+            if m and m.group(1) in newv and m.group(1) not in seen:
+                k = m.group(1); seen.add(k); cm = re.search(r"\s+#.*$", l)
+                out.append("%s: %s%s" % (k, newv[k], cm.group(0) if cm else "")); continue
+            out.append(l)
+        missing = [k for k in newv if k not in seen]
+        if missing:
+            at = next((i + 1 for i, l in enumerate(out) if l.startswith("STATUS:")), 0)
+            out[at:at] = ["%s: %s" % (k, newv[k]) for k in missing]
+        tmp = f + ".claim.%d" % os.getpid()
+        open(tmp, "w", encoding="utf-8").write("\n".join(out)); os.replace(tmp, f)
+        chk = kv_file(f, ":") or {}
+        if chk.get("INSTANCE") != me or chk.get("CLAIMED_BY") != me:
+            print("erro: claim não confirmado na releitura", file=sys.stderr); return 3
+    print("CLAIMED %s por %s (%s)" % (target, me, r[1])); return 0
+def find_cli_pid(cli):
+    p = os.getppid()
+    for _ in range(12):
+        try:
+            cmd = open("/proc/%d/cmdline" % p, "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            comm = open("/proc/%d/comm" % p).read().strip()
+        except OSError: return None
+        if cli in comm or re.search(r"(^|/)" + re.escape(cli) + r"(\s|$)", cmd) or ("node" in comm and "/" + cli in cmd): return p
+        t = open("/proc/%d/stat" % p).read(); p = int(t[t.rindex(")") + 2:].split()[1])
+        if p <= 1: return None
+    return None
+def reg_name(reg, proj):
+    try:
+        for l in open(reg, encoding="utf-8", errors="replace"):
+            f = l.rstrip("\n").split("|")
+            if len(f) >= 2 and f[1] == proj: return f[0]
+    except OSError: pass
+    return os.path.basename(proj)
+def session(mode, cli, pid_arg, reg):
+    try: ev = json.loads(sys.stdin.read() or "{}")
+    except Exception: return 0
+    sid, cwd = str(ev.get("session_id", "")), ev.get("cwd") or os.getcwd()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", sid) or not re.fullmatch(r"[a-z]+", cli): return 0
+    proj = os.path.realpath(cwd)
+    while proj != "/" and not os.path.isdir(os.path.join(proj, ".engineering/state")): proj = os.path.dirname(proj)
+    if proj == "/": return 0
+    inst = "%s-%s" % (cli, sid[:8]); sdir = os.path.join(proj, ".engineering/state/sessions"); os.makedirs(sdir, exist_ok=True)
+    rec = os.path.join(sdir, inst + ".env")
+    if mode == "end":
+        kv = kv_file(rec, "=")
+        if kv is None: return 0
+        kv["ENDED_AT"] = now_iso()
+    else:
+        pid = int(pid_arg) if pid_arg else find_cli_pid(cli)
+        kv = {"INSTANCE": inst, "CLI": cli, "PID": str(pid or ""), "PID_START": (pid_start(pid) or "") if pid else "",
+              "HOST": HOST, "STARTED_AT": now_iso(), "ENDED_AT": ""}
+    tmp = rec + ".%d" % os.getpid()
+    open(tmp, "w").write("".join("%s=%s\n" % (k, v) for k, v in kv.items())); os.replace(tmp, rec)
+    if mode == "start":
+        owner = "%s@%s" % (cli, reg_name(reg, proj))
+        print("JARVIS (hook de sessão): INSTANCE=%s OWNER=%s — use exatamente estes valores em OWNER e INSTANCE do MISSION.md." % (inst, owner))
+        print("Missões neste projeto, segundo jarvis missions (RESUME = retome sem perguntar; CLAIMABLE = só com pedido + claim; ASK = liste e pergunte):")
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): cmd_missions(proj, owner, inst)
+        print(buf.getvalue().rstrip() or "(nenhuma missão em andamento)")
+    return 0
+mode = sys.argv[1]
+if mode == "missions": sys.exit(cmd_missions(*sys.argv[2:5]))
+if mode == "claim": sys.exit(cmd_claim(*sys.argv[2:7]))
+if mode in ("start", "end"):
+    try: sys.exit(session(mode, sys.argv[2], sys.argv[3], sys.argv[4]))
+    except Exception: sys.exit(0)
 '
 cmd_missions() {
   need python3
-  local proj="" owner="" now=""
+  local proj="" owner="" me="" claim="" reason=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --owner) owner="${2:?--owner requer valor}"; shift 2;;
-      --now) now="${2:?--now requer ISO 8601}"; shift 2;;
-      -*) die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--now <ISO8601>]";;
+      --instance) me="${2:?--instance requer valor}"; shift 2;;
+      --claim) claim="${2:?--claim requer a instância da missão}"; shift 2;;
+      --reason) reason="${2:?--reason requer texto}"; shift 2;;
+      --now) shift 2;;   # aceito por compatibilidade; a decisão não usa mais o relógio (UPDATED_AT não prova morte)
+      -*) die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--instance <id>] [--claim <missão> --reason <texto>]";;
       *) proj="$1"; shift;;
     esac
   done
-  [[ -n "$proj" && -n "$owner" ]] || die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--now <ISO8601>]"
+  [[ -n "$proj" && -n "$owner" ]] || die "uso: jarvis missions <projeto> --owner <cli>@<projeto> [--instance <id>] [--claim <missão> --reason <texto>]"
   [[ -d "$proj" ]] || die "projeto não encontrado: $proj"
-  python3 -I -c "$MISSIONS_PY" "$proj" "$owner" "$now"
+  proj="$(cd -- "$proj" && pwd -P)"
+  if [[ -n "$claim" ]]; then python3 -I -c "$JSTATE_PY" claim "$proj" "$owner" "$me" "$claim" "$reason"
+  else python3 -I -c "$JSTATE_PY" missions "$proj" "$owner" "$me"; fi
+}
+# hook de sessão do CLI (SessionStart/SessionEnd): nunca falha o CLI; registra o executor e imprime o veredito
+cmd_session() {
+  local mode="${1:-}" cli="claude" pid=""; shift || true
+  while [[ $# -gt 0 ]]; do
+    case "$1" in --cli) cli="${2:-claude}"; shift 2;; --pid) pid="${2:-}"; shift 2;; *) shift;; esac
+  done
+  [[ "$mode" == start || "$mode" == end ]] || exit 0
+  have python3 || exit 0
+  python3 -I -c "$JSTATE_PY" "$mode" "$cli" "$pid" "$REG" || true
+  exit 0
 }
 
 cmd_clis() { echo "CLIs detectados neste servidor:"; local any=0 c; for c in "${KNOWN_CLIS[@]}"; do if have "$(cli_command "$c")"; then echo "  ✓ $c -> $(command -v "$(cli_command "$c")")"; any=1; fi; done; [[ $any -eq 1 ]] || echo "  (nenhum dos conhecidos: ${KNOWN_CLIS[*]})"; }
@@ -811,6 +988,7 @@ case "${1:-}" in
   profiles) cmd_profiles;;
   profile)  shift; cmd_profile "$@";;
   missions) shift; cmd_missions "$@";;
+  session)  shift; cmd_session "$@";;
   ""|-h|--help|help)
     awk 'NR>1{ if(/^#/){sub(/^# ?/,"");print} else exit }' "$SELF";;
   *) die "subcomando desconhecido: $1 (jarvis --help)";;
