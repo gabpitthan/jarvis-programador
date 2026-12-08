@@ -822,6 +822,113 @@ t_R01_template_real_opcional() {
   } > "$log" 2>&1 || fail_msg "npm ci/prisma generate/typecheck falhou; veja $log: $(tail -15 "$log")"
 }
 
+# ---------------------------------------------------------------- N10R: achados da revisão Codex (b16cdab4)
+# texto legado V1 (workspace/jarvis em b0033ee) e V0 (install.sh em 94d4fb6), byte a byte
+legacy_v1() {  # $1=profile $2=statedir $3=cli
+  cat <<EOF
+# JARVIS BOOT
+
+Este repositório usa o ENGINEERING OS / JARVIS.
+
+**Perfil de política:** \`$1\`.
+**Política (em \`.engineering/jarvis/\`, somente leitura).**
+**Estado legado deste tipo de CLI:** \`$2/\`.
+
+Antes de qualquer tarefa:
+
+1. leia \`.engineering/jarvis/JARVIS_CORE.md\` por completo e execute o BOOT;
+2. carregue \`.engineering/jarvis/ENGINEERING_OS_INDEX.md\` e selecione módulos por \`.engineering/jarvis/runtime/MODULE_ROUTER.md\`;
+3. para T2+, faça o lookup dirigido da Spec e preencha o Policy Coverage antes de mudança material;
+4. decida SOLO / ASSISTED / SWARM pela topologia da task e pelas capabilities reais;
+5. verifique o resultado real antes de declarar DONE.
+@@LOCAL@@
+Estado privado novo vive em \`.engineering/state/instances/<id-do-pane-ou-sessao>/\`,
+único por processo/conta. O estado antigo em \`$2/\` é histórico;
+\`.engineering/jarvis/runtime/\` contém apenas gabaritos compartilhados.
+Estado comum de missão/ownership usa o quadro do projeto, se existir.
+Reavalie a CAPABILITY_MATRIX no BOOT: o CLI executor aqui é **$3**.
+
+Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader.
+EOF
+}
+legacy_v0() {
+  cat <<'EOF'
+# JARVIS BOOT
+
+Este repositório usa o ENGINEERING OS / JARVIS.
+
+Antes de qualquer tarefa:
+
+1. leia `.engineering/jarvis/JARVIS_CORE.md` por completo e execute o BOOT definido nele;
+2. carregue `.engineering/jarvis/ENGINEERING_OS_INDEX.md`;
+3. classifique a task T0–T4 e selecione módulos por `.engineering/jarvis/runtime/MODULE_ROUTER.md`;
+4. para T2+, faça o lookup dirigido da Spec segundo `.engineering/jarvis/runtime/SPEC_LOOKUP_PROTOCOL.md` e preencha o Policy Coverage antes de mudança material;
+5. decida SOLO / ASSISTED / SWARM conforme a topologia da task e as capabilities reais;
+6. verifique o resultado real antes de declarar DONE.
+
+Não duplique a política do ENGINEERING OS neste arquivo. Ele é bootloader.
+EOF
+}
+LEGACY_LOCAL='
+## DELIVERY_QUALITY
+Antes de entregar, leia docs/DELIVERY_QUALITY.md e cumpra o gate visual.
+
+## USER_WORKSTYLE
+Leia docs/USER_WORKSTYLE.md: o dono decide escopo; nunca pergunte o que o repositório responde.
+
+## SYSTEM_DESIGN
+Leia docs/SYSTEM_DESIGN.md antes de mudar módulos compartilhados.
+'
+make_legacy_enriched() {  # $1=arquivo
+  { printf '# Projeto SaaS\n\nRegra antes do boot: português nas mensagens.\n\n'
+    legacy_v1 producao .claude-state claude | L="$LEGACY_LOCAL" awk '$0=="@@LOCAL@@"{print ENVIRON["L"]; next} {print}'
+    printf '\n## Regra após o boot\nNunca faça force push em main.\n'
+  } > "$1"
+}
+t_J30_legado_enriquecido_preserva_politica_local() {
+  mkdir -p "$T/p"; make_legacy_enriched "$T/p/CLAUDE.md"; cp "$T/p/CLAUDE.md" "$T/before.md"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  local f="$T/p/CLAUDE.md" l
+  while IFS= read -r l; do [[ -z "$l" ]] && continue; assert_grep "$f" "$l" || return 1; done <<< "$LEGACY_LOCAL"
+  assert_grep "$f" "Regra antes do boot: português nas mensagens." && assert_grep "$f" "Nunca faça force push em main." || return 1
+  [[ "$(count_fixed "$f" "<!-- JARVIS:BEGIN")" -eq 1 && "$(count_fixed "$f" "<!-- JARVIS:END -->")" -eq 1 ]] || fail_msg "bloco gerenciado != 1" || return 1
+  assert_nogrep "$f" "por completo e execute o BOOT" && assert_nogrep "$f" "Estado legado deste tipo de CLI" \
+    && assert_nogrep "$f" "Ele é bootloader." || return 1
+  # ordem preservada: DELIVERY < USER_WORKSTYLE < SYSTEM_DESIGN < regra após; seções locais FORA do bloco gerenciado
+  local a b c d e
+  a="$(grep -n '^## DELIVERY_QUALITY' "$f" | cut -d: -f1)"; b="$(grep -n '^## USER_WORKSTYLE' "$f" | cut -d: -f1)"
+  c="$(grep -n '^## SYSTEM_DESIGN' "$f" | cut -d: -f1)"; d="$(grep -n '^## Regra após o boot' "$f" | cut -d: -f1)"
+  e="$(grep -n '^<!-- JARVIS:END -->' "$f" | cut -d: -f1)"
+  [[ "$e" -lt "$a" && "$a" -lt "$b" && "$b" -lt "$c" && "$c" -lt "$d" ]] || fail_msg "ordem: END=$e D=$a U=$b S=$c após=$d" || return 1
+  # backup do bootloader original antes de reescrever, fora do git
+  local bk; bk="$(ls "$T/p/.engineering/backups/"CLAUDE.md.*.bak 2>/dev/null | head -1)"
+  [[ -n "$bk" ]] && cmp -s "$bk" "$T/before.md" || fail_msg "backup do bootloader ausente ou diferente" || return 1
+  assert_grep "$T/p/.engineering/.gitignore" "/backups/" || return 1
+  # idempotente: 2º add não muda nada nem cria outro backup
+  local s1 n1; s1="$(sha256sum "$f")"; n1="$(ls "$T/p/.engineering/backups" | wc -l)"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  [[ "$(sha256sum "$f")" == "$s1" && "$(ls "$T/p/.engineering/backups" | wc -l)" -eq "$n1" ]] || fail_msg "2º add alterou o bootloader ou criou backup"
+}
+t_J31_legado_editado_ambiguo_recusa_sem_escrever() {
+  mkdir -p "$T/p"
+  { legacy_v1 producao .claude-state claude | sed 's|^1\. leia `.engineering/jarvis/JARVIS_CORE.md` por completo e execute o BOOT;$|1. leia `.engineering/jarvis/JARVIS_CORE.md` por completo e também docs/REGRAS.md;|' \
+      | grep -vx '@@LOCAL@@'; } > "$T/p/CLAUDE.md"
+  grep -qF "e também docs/REGRAS.md" "$T/p/CLAUDE.md" || fail_msg "fixture não aplicou a edição" || return 1
+  local s0; s0="$(sha256sum "$T/p/CLAUDE.md")"
+  run_j add "$T/p"; assert_rc_ne0 || return 1
+  [[ "$(sha256sum "$T/p/CLAUDE.md")" == "$s0" ]] || fail_msg "arquivo alterado na recusa" || return 1
+  assert_nofile "$T/p/.engineering" && assert_grep "$T/err" "e também docs/REGRAS.md" && assert_grep "$T/err" "diff"
+}
+t_J32_legado_v0_puro_migra_limpo() {
+  mkdir -p "$T/p"; { printf '# App\n\n'; legacy_v0; } > "$T/p/CLAUDE.md"
+  run_j add "$T/p"; assert_rc 0 || return 1
+  local f="$T/p/CLAUDE.md"
+  assert_nogrep "$f" "por completo e execute o BOOT definido nele" && assert_nogrep "$f" "Ele é bootloader." || return 1
+  [[ "$(count_fixed "$f" "# JARVIS BOOT")" -eq 1 && "$(count_fixed "$f" "<!-- JARVIS:BEGIN")" -eq 1 ]] || fail_msg "boot duplicado" || return 1
+  # nada sobra depois do bloco (legado puro não tem conteúdo local)
+  [[ -z "$(sed -n '/^<!-- JARVIS:END -->$/,$p' "$f" | tail -n +2 | tr -d '[:space:]')" ]] || fail_msg "sobra após o bloco: $(sed -n '/JARVIS:END/,$p' "$f")"
+}
+
 # ---------------------------------------------------------------- runner
 main() {
   local filters=("$@") fns fn id ok n=0 r
