@@ -20,13 +20,13 @@ mesmo ENGINEERING OS.
 
 ```bash
 jarvis add  <caminho> [--profile <nome>] [--copy]   # onboarda num perfil (padrão: producao)
-jarvis up   <nome> [claude|codex|gemini|agy]  # abre/atacha uma janela do CLI
+jarvis up   <nome> [claude|codex|gemini|agy] [--duplo]  # abre/atacha uma janela do CLI (--duplo: Opus + Sonnet lado a lado)
 jarvis ls                          # projetos registrados (com perfil) + sessões vivas
 jarvis down <nome>                 # encerra a sessão do projeto
 jarvis profiles                    # lista os perfis de política
 jarvis profile new <nome> [--from <perfil>]   # cria um perfil que diverge sozinho
 jarvis clis                        # CLIs detectados no servidor
-jarvis new  <destino> --template <repo> --ref <sha> [--name <slug>] [--product-name <nome>]   # projeto novo a partir de um template
+jarvis new  <destino> --template <repo> --ref <sha> [--name <slug>] [--product-name <nome>] [--profile aluno]   # projeto novo a partir de um template
 ```
 
 ## Projeto novo a partir de um template
@@ -56,7 +56,30 @@ com `--manifest <arquivo.json>` (fica registrado como `manifest_source: external
   diferente, arquivo/valor alterado com a mesma contagem, isenção sem pin ou sem ocorrência: aborta.
   Padrões fortes (chave privada, `ghp_`, `AKIA`…) nunca são isentos. Fingerprint de um valor:
   `printf '%s' '<valor>' | sha256sum`;
+- `profile`: perfil do projeto gerado (ex.: `"aluno"`); `--profile` na linha de comando vence;
 - `post_generate`: `commands` e `user_steps`, só impressos e registrados, nunca executados.
+
+### Perfil `aluno` (template de curso)
+
+`jarvis new <destino> --template <repo> --ref <sha> --profile aluno` (ou `"profile": "aluno"` no
+`template.manifest.json`) gera o projeto de um aluno leigo, **sem depender do Jarvis do dono**:
+
+- `.engineering/jarvis/` é uma **cópia versionável** de `profiles/aluno/` (não symlink): vai para o Git do aluno;
+- `CLAUDE.md` vem de `profiles/aluno/BOOTLOADER.md`; não há MISSION, BOARD nem memória do dono;
+- o que é do dono nunca viaja: `.engineering/` inteiro, `.claude/`, `CLAUDE.md`, `AGENTS.md` e `GEMINI.md` do template
+  são descartados (a contagem fica em `excluded_owner_state` no `.template-manifest.json`);
+  o resto da deny-list e a varredura de segredos continuam valendo;
+- estado limpo: `docs/progresso.md` ("Etapa 01 — não iniciada") e `docs/depois.md`;
+- `template_repo` vira `--template-label` (padrão `template-do-curso`): a URL/dono do repositório do template não entra no
+  manifesto nem no commit;
+- 1 commit inicial, sem histórico do template; nada é registrado no workspace e nenhum hook do dono é instalado.
+
+As regras do perfil estão num único módulo, `profiles/aluno/modules/aluno.md` (carregado sempre; liga no
+`runtime/MODULE_ROUTER.md` do perfil). O resto do perfil é uma cópia de `engineering-os/`: edite o módulo,
+o `BOOTLOADER.md` ou o `GUIA_DO_ALUNO.md` e rode `profiles/build-aluno.sh` para ressincronizar
+(`--check` falha se divergir). O perfil `producao` (`engineering-os/`) não é tocado.
+`GUIA_DO_ALUNO.md` é o texto-fonte (linguagem de leigo) do `docs/jarvis.md` do template.
+`jarvis add --profile aluno` é recusado: o perfil só entra por `jarvis new`.
 
 `--name` (slug: `a-z0-9-`, 2–40) e `--product-name` (letras, números, espaço, `.`, `-`; 2–40)
 são validados antes de qualquer escrita. `.npmrc` versionado só é exportado sem credencial.
@@ -82,6 +105,12 @@ jarvis add /srv/projetos/app-principal             # perfil producao (rigoroso)
 jarvis add /srv/projetos/landing --profile lite
 # editar profiles/lite/ muda só quem usa 'lite'; producao e o main ficam intactos
 ```
+
+**Modo duplo** (`jarvis up <nome> --duplo`, só com `claude`): uma janela `duplo` com dois panes: **Opus à esquerda**
+(condutor: planeja e revisa; recebe na partida a instrução de alimentar o pane da direita por `tmux send-keys` e ler o
+resultado por `tmux capture-pane`) e **Sonnet à direita** (executor). Repetir o comando não cria panes novos. O modo
+simples (uma janela, um CLI) continua o padrão. `JARVIS_TMUX_SOCKET=<nome>` usa um servidor tmux próprio (`tmux -L`);
+`JARVIS_NO_ATTACH=1` cria e não atacha.
 
 Cada projeto vira uma **sessão tmux** (nome = pasta do projeto); cada CLI vira uma
 **janela** dentro dela. Projetos diferentes são sessões diferentes, então rodam em

@@ -25,7 +25,8 @@ Você descreve o resultado. O agente descobre o caminho técnico, consulta a pol
 | `engineering-os/templates/` | Contratos de context capsule, checkpoint e delegação |
 | `engineering-os/adapters/` | Bootloaders para Claude Code, Codex, Gemini CLI, OpenCode |
 | `install.sh` | Instala o OS em um projeto (delega a `workspace/jarvis add`) |
-| `workspace/jarvis` | `add`, `new` (projeto a partir de template com MANIFEST), `up`, `ls`, `profiles` |
+| `workspace/jarvis` | `add`, `new` (projeto a partir de template com MANIFEST; `--profile aluno`), `up` (`--duplo`), `ls`, `profiles` |
+| `profiles/aluno/` | Perfil `aluno` (curso, alunos leigos): cópia de `engineering-os/` + `modules/aluno.md`, `BOOTLOADER.md`, `GUIA_DO_ALUNO.md`; regenerado por `profiles/build-aluno.sh` |
 | `tests/run.sh` | Testes do script, do gerador e da política (`tests/run.sh`) |
 
 A camada que resolve o problema central: **a Spec nunca é carregada inteira por reflexo, e nunca é ignorada quando uma política relevante está fora do Core.** T0/T1 rodam com Core + módulos. T2+ exigem lookup dirigido na Spec e Policy Coverage preenchido antes de mudança material.
@@ -56,6 +57,17 @@ Jarvis, adiciona exportação CSV de clientes.
 O JARVIS escolhe sozinho entre SOLO / ASSISTED / SWARM. Você não gerencia agentes.
 
 Guias: `engineering-os/QUICKSTART.md` (5 min) e `engineering-os/HOW_TO_USE_JARVIS.md` (completo).
+
+## Perfil aluno e projetos de curso
+
+Para um template usado num curso, `jarvis new <destino> --template <repo> --ref <sha> --profile aluno` gera um projeto
+**autossuficiente**: política copiada para `.engineering/jarvis/` (vai para o Git do aluno), `CLAUDE.md` do aluno, `docs/progresso.md`
+("Etapa 01 — não iniciada") e `docs/depois.md`, sem memória, missão, quadro nem backlog do dono, em 1 commit sem histórico.
+As regras (conduzir por etapa, uma pergunta por vez com sugestão, confirmar antes de avançar, controle de escopo, fechamento de
+sessão, confirmação antes de produção, SOLO com autorrevisão) vivem só em `profiles/aluno/modules/aluno.md`; o perfil `producao`
+não muda. Detalhes: `workspace/README.md`. Guia para o aluno: `profiles/aluno/GUIA_DO_ALUNO.md`.
+
+`jarvis up <projeto> --duplo` abre o tmux dividido (Opus conduz à esquerda, Sonnet executa à direita); sem a flag, uma sessão e um CLI.
 
 ## Ambiente
 
