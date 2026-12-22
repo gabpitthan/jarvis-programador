@@ -1,0 +1,9 @@
+# Repository Instructions
+
+This repository uses ENGINEERING OS / JARVIS.
+
+For any non-trivial task, FIRST write `.engineering/state/instances/<id>/MISSION.md` (template `templates/MISSION.md`; intent only, no secrets: replace credentials with `[REDACTED:<type>]` or the variable name, never copy .env values — §346); on resume read `.engineering/state/instances/*/MISSION.md` and the board first; resume without asking only an ACTIVE mission of your own OWNER or a HANDOFF one — nunca por recência (PAUSED/BLOCKED/CANCELLED or another OWNER: list and ask; claim rule in `JARVIS_BOOT.md`). Then read `JARVIS_BOOT.md` and consult `JARVIS_CORE.md` by section as its router says. Use the ENGINEERING OS Index, modules and targeted Spec lookup. For T2+, complete Policy Coverage before material implementation. If agent/subagent capabilities are available, map them to JARVIS SOLO/ASSISTED/SWARM rather than inventing a separate workflow.
+
+Do not duplicate the full ENGINEERING OS here.
+
+`runtime/` e `templates/` são gabaritos read-only; estado vivo em `.engineering/state/instances/<id>/` (privado) e `.engineering/state/board/` (compartilhado).
