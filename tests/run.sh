@@ -351,6 +351,177 @@ t_G13_symlink_para_fora_aborta() {
   assert_new_refused && assert_nofile "$T/o1"
 }
 
+# ---------------------------------------------------------------- A: perfil aluno, new --profile aluno, up --duplo
+OWNER_RE='77\.216\.220\.186|usekonnex|shoviraal|gabpitthan|/home/gabriel'
+tree_hash() { (cd "$1" && find . -type f -o -type l | LC_ALL=C sort | while IFS= read -r f; do
+    if [[ -L "$f" ]]; then printf 'L %s %s\n' "$f" "$(readlink "$f")"; else printf 'F %s %s\n' "$f" "$(sha256sum < "$f" | cut -c1-64)"; fi; done | sha256sum | cut -c1-64); }
+
+# template-fixture que espelha a árvore do template atual: código, deploy/, docs/producao/ e, de propósito, o que é do dono
+make_template_aluno() {  # $1=dir
+  local d="$1"; mkdir -p "$d/apps/api/src" "$d/deploy" "$d/docs/producao" "$d/tools" "$d/.github/workflows" \
+    "$d/.engineering/memory" "$d/.engineering/roadmap" "$d/.engineering/state/instances/x" "$d/.engineering/jarvis" "$d/.claude"
+  tgit init -q "$d"
+  printf '# Base\n' > "$d/README.md"
+  printf 'export const app = 1;\n' > "$d/apps/api/src/app.ts"
+  printf '// legado: https://github.com/gabpitthan/saas-base-template e 77.216.220.186\nexport const x = 1;\n' > "$d/apps/api/src/legado.ts"
+  printf '#!/bin/sh\necho deploy\n' > "$d/deploy/deploy.sh"; chmod +x "$d/deploy/deploy.sh"
+  printf 'guia de produção\n' > "$d/docs/producao/README.md"
+  printf '# progresso do DONO\nEtapa 99\n' > "$d/docs/progresso.md"
+  printf 'DB_PASSWORD=CHANGE_ME\n' > "$d/.env.deploy.example"
+  printf 'DATABASE_URL=postgres://app:CHANGE_ME@127.0.0.1:5432/app\n' > "$d/.env.example"
+  printf 'name: ci\n' > "$d/.github/workflows/ci.yml"
+  printf 'x\n' > "$d/tools/jarvis-coord.py"
+  printf '# JARVIS BOOT do dono\nver /home/gabriel/x\n' > "$d/CLAUDE.md"; printf '# AGENTS do dono\n' > "$d/AGENTS.md"
+  printf 'missão do dono em 77.216.220.186\n' > "$d/.engineering/memory/MISSION.md"
+  printf 'backlog usekonnex\n' > "$d/.engineering/roadmap/PRODUCT_BACKLOG.md"
+  printf 'estado\n' > "$d/.engineering/state/instances/x/MISSION.md"
+  printf 'politica\n' > "$d/.engineering/jarvis/JARVIS_CORE.md"
+  printf 'state/\njarvis\n' > "$d/.engineering/.gitignore"
+  printf '{}\n' > "$d/.claude/settings.local.json"
+  printf '{"schema":1,"profile":"aluno","include":[".env.example",".env.deploy.example","README.md","apps/","deploy/","docs/",".github/","tools/","CLAUDE.md","AGENTS.md",".engineering/",".claude/"],"exclude":["tools/jarvis-coord.py"]}\n' > "$d/template.manifest.json"
+  tgit -C "$d" add -A -f && tgit -C "$d" commit -q -m init
+  tgit -C "$d" remote add origin https://github.com/gabpitthan/saas-base-template.git
+}
+gen_aluno() {  # $1=dest [args extras]; template em $T/tpl
+  local dest="$1"; shift
+  run_j new "$dest" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" "$@"
+}
+
+t_A01_perfil_aluno_carrega_o_modulo() {
+  local p="$T/j/profiles/aluno"
+  [[ -d "$p" && ! -L "$p" ]] || fail_msg "profiles/aluno deve ser cópia real" || return 1
+  assert_file "$p/modules/aluno.md" && assert_file "$p/JARVIS_CORE.md" && assert_file "$p/BOOTLOADER.md" && assert_file "$p/GUIA_DO_ALUNO.md" || return 1
+  assert_grep "$p/runtime/MODULE_ROUTER.md" 'modules/aluno.md' || return 1     # ligado no roteador do perfil
+  assert_grep "$p/BOOTLOADER.md" '.engineering/jarvis/modules/aluno.md' || return 1  # e no bootloader
+  assert_nogrep "$T/j/engineering-os/runtime/MODULE_ROUTER.md" 'modules/aluno.md' || return 1  # o producao não conhece o aluno
+  [[ ! -e "$T/j/engineering-os/modules/aluno.md" ]] || fail_msg "aluno.md vazou para o producao" || return 1
+  bash "$T/j/profiles/build-aluno.sh" --check >"$T/out" 2>"$T/err" || fail_msg "profiles/aluno diverge de engineering-os: $(head -c 300 "$T/err")"
+}
+t_A02_modulo_cobre_as_regras_do_perfil() {
+  local m="$T/j/profiles/aluno/modules/aluno.md" k
+  for k in 'docs/progresso.md' 'docs/depois.md' '§102' '§128' 'UMA pergunta por vez' 'não sei' 'autorrevisão' 'SOLO' 'docs/base-do-template.md' \
+           'backup' 'logs' 'nunca apague' 'modules/operations.md' 'modules/security.md' 'Vou parar|vou parar' 'onde eu parei'; do
+    grep -qiE -- "$k" "$m" || fail_msg "módulo aluno sem: $k" || return 1
+  done
+  [[ "$(grep -c 'Secrets & credentials' "$m")" -ge 1 && "$(grep -c 'Never simulate success' "$m")" -eq 0 ]] || fail_msg "módulo aluno deve apontar, não copiar, as regras de operations/security" || return 1
+  # regra única: o bootloader e o guia apontam para o módulo, não repetem o texto das regras
+  assert_nogrep "$T/j/profiles/aluno/BOOTLOADER.md" 'UMA pergunta por vez' && assert_nogrep "$T/j/profiles/aluno/GUIA_DO_ALUNO.md" '§128'
+}
+t_A03_producao_intacto() {
+  mkdir -p "$T/x"; local before after sym
+  before="$(tree_hash "$T/j/engineering-os")"
+  make_template_aluno "$T/tpl"; gen_aluno "$T/o1"; assert_rc 0 || return 1
+  bash "$T/j/profiles/build-aluno.sh" >/dev/null 2>&1 || fail_msg "build-aluno falhou" || return 1
+  run_j profiles; assert_rc 0 || return 1
+  after="$(tree_hash "$T/j/engineering-os")"
+  [[ "$before" == "$after" ]] || fail_msg "engineering-os mudou (producao não pode mudar)" || return 1
+  sym="$(readlink "$T/j/profiles/producao" 2>/dev/null || true)"
+  [[ -z "$sym" || "$sym" == "$T/j/engineering-os" ]] || fail_msg "symlink do producao mudou: $sym" || return 1
+  # e na árvore real deste repositório: engineering-os é idêntico ao da base desta branch
+  if git -C "$ROOT" cat-file -e f4bf58b 2>/dev/null; then
+    git -C "$ROOT" diff --quiet f4bf58b -- engineering-os || fail_msg "engineering-os difere da base f4bf58b"
+  else echo "    base f4bf58b ausente: parte 'árvore real' NOT EXECUTED" >> "$T/.note"; fi
+}
+t_A04_new_aluno_gera_projeto_limpo() {
+  make_template_aluno "$T/tpl"; gen_aluno "$T/o1"; assert_rc 0 || return 1   # perfil vem do manifesto (profile: aluno)
+  local o="$T/o1"
+  [[ -d "$o/.engineering/jarvis" && ! -L "$o/.engineering/jarvis" ]] || fail_msg "política deve ser cópia, não symlink" || return 1
+  diff -r "$T/j/profiles/aluno" "$o/.engineering/jarvis" >/dev/null || fail_msg "política copiada difere do perfil aluno" || return 1
+  assert_file "$o/.engineering/jarvis/modules/aluno.md" || return 1
+  assert_nofile "$o/.engineering/memory" && assert_nofile "$o/.engineering/roadmap" && assert_nofile "$o/.engineering/state" || return 1
+  assert_nofile "$o/AGENTS.md" && assert_nofile "$o/.claude" && assert_nofile "$o/tools/jarvis-coord.py" || return 1
+  cmp -s "$T/j/profiles/aluno/BOOTLOADER.md" "$o/CLAUDE.md" || fail_msg "CLAUDE.md não veio do bootloader do perfil" || return 1
+  assert_nogrep "$o/CLAUDE.md" 'MISSION' && assert_nogrep "$o/CLAUDE.md" 'BOARD' && assert_nogrep "$o/CLAUDE.md" 'DELIVERY_QUALITY' || return 1
+  assert_grep "$o/docs/progresso.md" 'Etapa 01 — não iniciada' && assert_nogrep "$o/docs/progresso.md" 'Etapa 99' || return 1
+  assert_file "$o/docs/depois.md" || return 1
+  assert_file "$o/deploy/deploy.sh" && assert_file "$o/docs/producao/README.md" && assert_file "$o/.env.deploy.example" || return 1  # o template em si vem
+  [[ -x "$o/deploy/deploy.sh" ]] || fail_msg "modo executável perdido" || return 1
+  # versionável: a política vai ao Git; o estado privado não
+  [[ -n "$(tgit -C "$o" ls-files .engineering/jarvis/modules/aluno.md)" ]] || fail_msg "política não está versionada" || return 1
+  mkdir -p "$o/.engineering/state/instances/y"; printf 'x\n' > "$o/.engineering/state/instances/y/MISSION.md"
+  tgit -C "$o" check-ignore -q .engineering/state/instances/y/MISSION.md || fail_msg "state/ deve ser ignorado" || return 1
+  rm -rf "$o/.engineering/state"
+  # 1 commit, sem histórico do template, árvore limpa; não registra nada no workspace do aluno
+  [[ "$(tgit -C "$o" log --oneline | wc -l)" -eq 1 ]] || fail_msg "esperava 1 commit" || return 1
+  [[ -z "$(tgit -C "$o" status --porcelain)" ]] || fail_msg "árvore suja: $(tgit -C "$o" status --porcelain | head -3)" || return 1
+  [[ ! -s "$T/ws/projects" ]] || fail_msg "new --profile aluno não deve registrar no workspace do dono"
+  assert_grep "$o/.template-manifest.json" '"profile": "aluno"' && assert_grep "$o/.template-manifest.json" '"path": "CLAUDE.md"' \
+    && assert_grep "$o/.template-manifest.json" '"path": "docs/progresso.md"'
+}
+t_A05_new_aluno_sem_dados_do_dono() {
+  make_template_aluno "$T/tpl"; gen_aluno "$T/o1"; assert_rc 0 || return 1
+  local hits all other; all="$(cd "$T/o1" && grep -rIlE "$OWNER_RE" . --exclude-dir=.git 2>/dev/null | LC_ALL=C sort)"
+  # nome do repositório de origem do template não vai para o projeto do aluno
+  assert_nogrep "$T/o1/.template-manifest.json" 'gabpitthan' || return 1
+  tgit -C "$T/o1" log -1 --format=%B | grep -qE "$OWNER_RE" && { fail_msg "commit inicial cita dados do dono"; return 1; }
+  # sobra só o CÓDIGO do template que a integração ainda vai limpar (apps/); tudo fora disso = 0
+  other="$(printf '%s\n' "$all" | grep -v '^./apps/' || true)"
+  [[ -z "$other" ]] || fail_msg "dados do dono fora do código do template: $other" || return 1
+  printf '    sobra do código do template (a integração limpa): %s\n' "$(printf '%s' "$all" | tr '\n' ' ')" >> "$T/.note"
+  [[ "$all" == "./apps/api/src/legado.ts" ]] || fail_msg "lista de sobras inesperada: $all"
+}
+t_A06_new_aluno_flag_e_recusas() {
+  make_template_aluno "$T/tpl"
+  # perfil não precisa vir do manifesto: --profile aluno também funciona com manifesto legado em texto
+  tgit -C "$T/tpl" rm -q template.manifest.json && printf 'README.md\napps/\n' > "$T/tpl/template.manifest" && tgit -C "$T/tpl" add -A && tgit -C "$T/tpl" commit -q -m legado
+  gen_aluno "$T/o1" --profile aluno; assert_rc 0 || return 1
+  assert_file "$T/o1/.engineering/jarvis/modules/aluno.md" && assert_nofile "$T/o1/.engineering/memory" || return 1
+  # perfil aluno symlink (ou ausente) é recusado: tem de ser cópia real versionada
+  rm -rf "$T/j/profiles/aluno" && ln -s "$T/j/engineering-os" "$T/j/profiles/aluno"
+  gen_aluno "$T/o2" --profile aluno; assert_new_refused && assert_nofile "$T/o2" || return 1
+  # add --profile aluno não instala política "ligada" (symlink): só o new
+  rm -f "$T/j/profiles/aluno"; mkdir -p "$T/p"
+  run_j add "$T/p" --profile aluno; assert_rc_ne0 && assert_grep "$T/err" "jarvis new"
+}
+t_A07_new_aluno_mantem_a_deny_list_do_resto() {
+  make_template_aluno "$T/tpl"
+  mkdir -p "$T/tpl/apps/x/.engineering/state"; printf 'x\n' > "$T/tpl/apps/x/.engineering/state/a"
+  printf 'x\n' > "$T/tpl/apps/api/chave.pem"
+  tgit -C "$T/tpl" add -A -f && tgit -C "$T/tpl" commit -q -m ruim
+  gen_aluno "$T/o1"; assert_new_refused && assert_nofile "$T/o1" && assert_grep "$T/err" "chave.pem" && assert_grep "$T/err" "apps/x/.engineering/state/a"
+}
+t_A08_env_modelo_permitido_so_com_example() {
+  make_template_aluno "$T/tpl"; printf 'X=1\n' > "$T/tpl/.env.deploy"; tgit -C "$T/tpl" add -A -f && tgit -C "$T/tpl" commit -q -m env
+  gen_aluno "$T/o1"; assert_new_refused && assert_grep "$T/err" ".env.deploy: arquivo proibido"
+}
+t_A09_politica_do_perfil_passa_nos_checks() {
+  local c; for c in index parity boot; do
+    python3 -I "$ROOT/tests/check_policy.py" "$c" "$T/j/profiles/aluno" >"$T/out" 2>&1 || fail_msg "check_policy $c em profiles/aluno: $(head -c 300 "$T/out")" || return 1
+  done
+}
+t_A10_up_duplo_cria_sessao_com_2_panes() {
+  local rt; rt="$(type -P tmux)" || return 77
+  rm -f "$T/bin/tmux"; ln -s "$rt" "$T/bin/tmux"
+  mkdir -p "$T/tm" "$T/p/.engineering/jarvis"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/claude.$$.args"\nsleep 120\n' "$T" > "$T/bin/claude"; chmod +x "$T/bin/claude"
+  local sock="jarvis-teste-$$-$RANDOM" sess rc=0 panes; export TMUX_TMPDIR="$T/tm"   # servidor tmux só deste teste (socket -L próprio); nunca a sessão do lead
+  duplo() { env -i HOME="$T/home" JARVIS_WORKSPACE="$T/ws" PATH="$T/bin" LANG=C.UTF-8 TMUX_TMPDIR="$T/tm" JARVIS_TMUX_SOCKET="$sock" JARVIS_NO_ATTACH=1 \
+              bash "$T/j/workspace/jarvis" "$@" >"$T/out" 2>"$T/err"; }
+  duplo up "$T/p" --duplo; rc=$?
+  sess="$(session_name_for p)"
+  panes="$("$rt" -L "$sock" list-panes -t "=$sess:duplo" -F '#{pane_id}' 2>/dev/null | wc -l)"
+  sleep 1
+  local args; args="$(cat "$T"/claude.*.args 2>/dev/null)"
+  # idempotente: repetir não cria mais panes
+  duplo up "$T/p" --duplo; local rc2=$?
+  local panes2; panes2="$("$rt" -L "$sock" list-panes -t "=$sess:duplo" -F '#{pane_id}' 2>/dev/null | wc -l)"
+  "$rt" -L "$sock" kill-server >/dev/null 2>&1 || true
+  [[ $rc -eq 0 && $rc2 -eq 0 ]] || fail_msg "up --duplo rc=$rc/$rc2: $(head -c 300 "$T/err")" || return 1
+  [[ "$panes" -eq 2 && "$panes2" -eq 2 ]] || fail_msg "esperava 2 panes, vieram $panes/$panes2" || return 1
+  grep -qx -- '--model' <<<"$args" && grep -qx opus <<<"$args" && grep -qx sonnet <<<"$args" || fail_msg "faltou --model opus/sonnet: $args" || return 1
+  grep -q 'send-keys' <<<"$args" && grep -q "$sess" <<<"$args" || fail_msg "instrução do condutor sem send-keys/sessão"
+}
+session_name_for() { printf '%s' "$1"; }
+t_A11_up_simples_continua_o_padrao() {
+  mkdir -p "$T/p/.engineering/jarvis"; stub_cli claude
+  JARVIS_NO_ATTACH=1 run_j up "$T/p"; assert_rc 0 || return 1
+  assert_grep "$T/tmux.log" "new-window -t =p: -n claude" && assert_nogrep "$T/tmux.log" "split-window"
+}
+t_A12_up_duplo_exige_claude() {
+  mkdir -p "$T/p/.engineering/jarvis"; stub_cli claude codex
+  run_j up "$T/p" codex --duplo; assert_rc_ne0 && assert_grep "$T/err" "--duplo"
+}
+
 # ---------------------------------------------------------------- S: política (estático)
 S_FILES_CANON=(CLAUDE.md engineering-os/JARVIS_CORE.md engineering-os/runtime/MODULE_ROUTER.md
   engineering-os/runtime/SPEC_LOOKUP_PROTOCOL.md engineering-os/adapters/AGENTS.md.example

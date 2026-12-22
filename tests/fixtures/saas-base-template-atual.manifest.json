@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "description": "Fixture de teste: espelha a árvore ATUAL do template (integ@437e325), não é o manifesto real do template (esse é tarefa da integração: template.manifest.json na raiz do template). profile=aluno: .engineering/, CLAUDE.md, AGENTS.md e .claude/ do template são sempre descartados pelo jarvis new.",
+  "profile": "aluno",
+  "include": [
+    ".gitignore", ".gitattributes", ".env.example", ".env.deploy.example", "README.md",
+    "docker-compose.yml", "docker-compose.prod.yml", "capture-ui-evidence.js",
+    "apps/", "deploy/", "docs/", ".github/", "tools/"
+  ],
+  "exclude": [
+    ".env", ".local/", "node_modules/", "dist/", "generated/", "backup/", "backups/", "coverage/",
+    "test-results/", "playwright-report/", "*.tsbuildinfo",
+    "tools/jarvis-coord.py", "tools/test_jarvis_coord.py"
+  ],
+  "post_generate": {
+    "commands": [],
+    "user_steps": []
+  }
+}

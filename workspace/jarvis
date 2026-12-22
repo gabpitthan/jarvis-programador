@@ -3,8 +3,8 @@
 # mesmo ENGINEERING OS, sem que um corrompa o estado do outro.
 #
 #   jarvis add   <caminho> [--profile <nome>] [--copy] [--name <nome>]   onboarda um projeto num perfil
-#   jarvis new   <destino> --template <caminho|url> [--ref <sha>]       cria projeto novo a partir de um template
-#   jarvis up    <nome|caminho> [cli]    abre/atacha uma sessão tmux do projeto para um CLI
+#   jarvis new   <destino> --template <caminho|url> [--ref <sha>] [--profile aluno]   cria projeto novo a partir de um template
+#   jarvis up    <nome|caminho> [cli] [--duplo]   abre/atacha uma sessão tmux do projeto (--duplo: Opus à esquerda conduz, Sonnet à direita executa)
 #   jarvis ls                            lista projetos registrados e sessões vivas
 #   jarvis down  <nome|caminho>          encerra a sessão tmux do projeto
 #   jarvis profiles                      lista os perfis de política
@@ -60,6 +60,8 @@ prune_orphans() {  # dir prefixo
   done
 }
 have() { command -v "$1" >/dev/null 2>&1; }
+# tmux no socket do Jarvis quando JARVIS_TMUX_SOCKET está definido (testes e quem quer isolar o servidor); senão, o padrão
+tm() { if [[ -n "${JARVIS_TMUX_SOCKET:-}" ]]; then tmux -L "$JARVIS_TMUX_SOCKET" "$@"; else tmux "$@"; fi; }
 need() { local c; for c in "$@"; do have "$c" || die "dependência ausente: $c"; done; }
 
 detected_clis() {
@@ -326,6 +328,7 @@ cmd_add() {
   # perfil: --profile > perfil registrado > padrão
   [[ -n "$profile" ]] || profile="$(reg_profile "$name")"
   [[ -n "$profile" ]] || profile="$DEFAULT_PROFILE"
+  [[ "$profile" != aluno ]] || die "o perfil 'aluno' é instalado só pelo 'jarvis new <destino> --template <t> --profile aluno' (cópia versionada dentro do projeto)"
   local ospath; ospath="$(resolve_profile "$profile")"
   path_within "$ospath" "$target" && die "o perfil '$profile' fica dentro do projeto; recusa por segurança"
 
@@ -466,7 +469,7 @@ DENY_BASENAMES=( '.env' '.env.*' '*.pem' '*.key' '*.p12' '*.pfx' '*.jks' '*.keys
   'id_rsa' 'id_rsa.*' 'id_dsa' 'id_dsa.*' 'id_ecdsa' 'id_ecdsa.*' 'id_ed25519' 'id_ed25519.*'
   '.pypirc' '.netrc' '.git-credentials' '*.sqlite' '*.sqlite3' '*.db' '*.dump'
   '*.sql.gz' '*.bak' '*.log' 'CAPABILITY_MATRIX*.md' )
-DENY_ALLOWED_BASENAMES=( '.env.example' )
+DENY_ALLOWED_BASENAMES=( '.env.example' '.env.*.example' )   # modelos sem valor real; o conteúdo continua varrido por segredos
 DENY_DIRS=( 'node_modules' '.git' 'dumps' 'backup' 'backups' 'coverage' 'graphify-out' )
 SECRET_RE='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}'
 # usuário pode ser vazio (redis://:senha@host)
@@ -493,7 +496,10 @@ deny_match() {  # caminho -> 0 se negado (imprime motivo)
   for d in "${parts[@]:0:${#parts[@]}-1}"; do
     for pat in "${DENY_DIRS[@]}"; do [[ "$d" == "$pat" ]] && { echo "diretório proibido ($pat/)"; return 0; }; done
   done
-  for pat in "${DENY_ALLOWED_BASENAMES[@]}"; do [[ "$b" == "$pat" ]] && return 1; done
+  for pat in "${DENY_ALLOWED_BASENAMES[@]}"; do
+    # shellcheck disable=SC2053
+    [[ "$b" == $pat ]] && return 1
+  done
   for pat in "${DENY_BASENAMES[@]}"; do
     # shellcheck disable=SC2053
     [[ "$b" == $pat ]] && { echo "arquivo proibido ($pat)"; return 0; }
@@ -573,7 +579,7 @@ def load(p):
     try: d = json.load(open(p, encoding="utf-8"))
     except Exception as e: fail("JSON inválido (%s)" % e.__class__.__name__)
     if not isinstance(d, dict) or d.get("schema") != 1: fail("schema deve ser 1")
-    known = {"schema","product","include","exclude","large","replacements","post_generate","description","secret_scan_exempt"}
+    known = {"schema","product","profile","include","exclude","large","replacements","post_generate","description","secret_scan_exempt"}
     extra = set(d) - known
     if extra: fail("chaves desconhecidas: %s" % sorted(extra))
     def strlist(k):
@@ -609,6 +615,8 @@ def load(p):
             fp = e["fingerprints"]
             if not (isinstance(fp, list) and len(fp) == c and all(isinstance(x, str) and HEX.fullmatch(x) for x in fp)):
                 fail("secret_scan_exempt[%d].fingerprints deve listar exatamente count sha256 (64 hex)" % i)
+    prof = d.get("profile")
+    if prof is not None and not (isinstance(prof, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", prof)): fail("profile inválido")
     pg = d.get("post_generate", {})
     if not isinstance(pg, dict) or set(pg) - {"commands","user_steps"}: fail("post_generate inválido")
     for k in ("commands","user_steps"):
@@ -623,6 +631,7 @@ d, inc, exc, lg, reps, pg, ex = load(sys.argv[2])
 if mode == "parse":
     for k, v in (("include", inc), ("exclude", exc), ("large", lg)):
         for x in v: print("%s\t%s" % (k, x))
+    if d.get("profile"): print("profile\t" + d["profile"])
     for x in pg.get("commands", []): print("post\t" + x)
     for x in pg.get("user_steps", []): print("user\t" + x)
     for e in ex: print("exempt\t%s\t%d\t%s\t%s" % (e["file"], e["count"], e.get("sha256", "-"), ",".join(sorted(e.get("fingerprints", []))) or "-"))
@@ -665,9 +674,43 @@ exclude_match() {  # caminho -> 0 se uma exclusão do manifesto o cobre ("dir/" 
   return 1
 }
 
+# ---- perfil aluno: o que NUNCA vem do template e o que é gerado limpo ----------
+# Nada do estado/da memória do dono do template viaja para o projeto do aluno: o bootloader,
+# .engineering/ inteiro e .claude/ do template são descartados (o aluno recebe os próprios).
+aluno_drop() {  # caminho -> 0 se o perfil aluno descarta (antes da deny-list: estado versionado do dono não aborta, só some)
+  case "$1" in
+    .engineering|.engineering/*|.claude|.claude/*|CLAUDE.md|AGENTS.md|GEMINI.md) return 0;;
+  esac
+  return 1
+}
+aluno_check_profile() {  # dir do perfil -> cópia real, com bootloader e módulo
+  local d="$1"
+  [[ -d "$d" && ! -L "$PROFILES_DIR/aluno" ]] || die_new "o perfil 'aluno' precisa ser uma cópia real em $PROFILES_DIR/aluno (não symlink)"
+  [[ -f "$d/BOOTLOADER.md" && -f "$d/modules/aluno.md" && -f "$d/JARVIS_CORE.md" ]] || die_new "perfil 'aluno' incompleto (falta BOOTLOADER.md, modules/aluno.md ou JARVIS_CORE.md)"
+  if find "$d" -type l | grep -q .; then die_new "perfil 'aluno' contém symlink; recusa por segurança"; fi
+}
+# monta no projeto gerado: política (cópia versionável), bootloader, estado limpo. Imprime "modo caminho" de cada arquivo criado.
+aluno_assemble() {  # tree profile_dir
+  local tree="$1" pd="$2" f
+  mkdir -p "$tree/.engineering" "$tree/docs"
+  cp -a "$pd" "$tree/.engineering/jarvis"
+  find "$tree/.engineering/jarvis" -name '*.local.md' -delete
+  cp "$pd/BOOTLOADER.md" "$tree/CLAUDE.md"
+  printf '# estado privado do Jarvis (por pessoa/máquina); a política em .engineering/jarvis/ É versionada\nstate/\n' > "$tree/.engineering/.gitignore"
+  printf '# gerado por jarvis new; não editar à mão\nprofile=aluno\njarvis_commit=%s\n' "$(jarvis_commit)" > "$tree/.engineering/jarvis.lock"
+  printf '# Progresso do projeto\n\nEste arquivo é a memória do projeto: o Jarvis lê no início e atualiza ao fechar a sessão.\n\n## Etapa atual\n\nEtapa 01 — não iniciada\n\n## Próximo passo\n\nAbrir o Claude Code nesta pasta e dizer: "Vamos começar".\n\n## O que está quebrado\n\nNada registrado ainda.\n\n## Histórico\n\n(vazio)\n' > "$tree/docs/progresso.md"
+  printf '# Ideias para depois\n\nIdeias novas que surgem no meio de uma etapa são anotadas aqui (uma linha, com a data) e só entram no projeto se você trocar a prioridade.\n' > "$tree/docs/depois.md"
+  chmod 644 "$tree/CLAUDE.md" "$tree/.engineering/.gitignore" "$tree/.engineering/jarvis.lock" "$tree/docs/progresso.md" "$tree/docs/depois.md"
+  local m
+  while IFS= read -r -d '' f; do
+    if [[ -x "$tree/$f" ]]; then m=100755; else m=100644; fi
+    printf '%s %s\n' "$m" "$f"
+  done < <(cd "$tree" && find CLAUDE.md .engineering docs/progresso.md docs/depois.md -type f -print0 | LC_ALL=C sort -z)
+}
+
 cmd_new() {
   need git awk sed sort sha256sum mktemp readlink grep find
-  local dest="" tpl="" ref="" slug="" pname="" ext_manifest="" do_add=1 add_profile=""
+  local dest="" tpl="" ref="" slug="" pname="" ext_manifest="" do_add=1 add_profile="" mprofile="" tlabel="" aluno=0 alunodir="" dropped=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --name) [[ $# -ge 2 ]] || die_new "--name requer um slug"; slug="$2"; shift 2;;
@@ -679,11 +722,13 @@ cmd_new() {
       --profile) [[ $# -ge 2 ]] || die_new "--profile requer um nome"; add_profile="$2"; shift 2;;
       --profile=*) add_profile="${1#*=}"; shift;;
       --no-add) do_add=0; shift;;
+      --template-label) [[ $# -ge 2 ]] || die_new "--template-label requer um texto"; tlabel="$2"; shift 2;;
+      --template-label=*) tlabel="${1#*=}"; shift;;
       --template) [[ $# -ge 2 ]] || die_new "--template requer caminho ou URL"; tpl="$2"; shift 2;;
       --template=*) tpl="${1#*=}"; shift;;
       --ref) [[ $# -ge 2 ]] || die_new "--ref requer um SHA"; ref="$2"; shift 2;;
       --ref=*) ref="${1#*=}"; shift;;
-      -*) die_new "opção desconhecida: $1 (jarvis new <destino> --template <caminho|url> [--ref <sha>] [--name <slug>] [--product-name <nome>] [--manifest <json>] [--profile <p>] [--no-add])";;
+      -*) die_new "opção desconhecida: $1 (jarvis new <destino> --template <caminho|url> [--ref <sha>] [--name <slug>] [--product-name <nome>] [--manifest <json>] [--profile <p>] [--template-label <texto>] [--no-add])";;
       *) [[ -z "$dest" ]] || die_new "argumento extra: $1"; dest="$1"; shift;;
     esac
   done
@@ -759,6 +804,7 @@ cmd_new() {
       case "$k" in
         include|large|exclude) manifest_entry_ok "$v" || die_new "template.manifest.json: entrada inválida '$v'"
           case "$k" in include) ALLOW+=("$v");; large) LARGE+=("$v");; exclude) EXCL+=("$v");; esac;;
+        profile) mprofile="$v";;
         post) POST+=("$v");; user) USTEPS+=("$v");;
         exempt) json_str_ok "$v" || die_new "secret_scan_exempt: caminho não suportado"; EXEMPT_FILE+=("$v"); EXEMPT_COUNT+=("$c")
           [[ "$esha" == - ]] && esha=""; [[ "$efp" == - ]] && efp=""; EXEMPT_SHA+=("$esha"); EXEMPT_FP+=("$efp"); EXEMPT_SHAOK+=(0);;
@@ -785,6 +831,13 @@ cmd_new() {
     ALLOW+=("$line")
   done <<< "${manifest_txt:-}"
   [[ ${#ALLOW[@]} -gt 0 ]] || die_new "template.manifest vazio"
+  [[ -n "$add_profile" ]] || add_profile="$mprofile"   # --profile da linha de comando > "profile" do manifesto
+  if [[ "$add_profile" == aluno ]]; then
+    aluno=1; do_add=0
+    alunodir="$PROFILES_DIR/aluno"; aluno_check_profile "$alunodir"; alunodir="$(readlink -f "$alunodir")"
+    [[ -n "$tlabel" ]] || tlabel="template-do-curso"
+    json_str_ok "$tlabel" && [[ "$tlabel" != *$'\n'* ]] || die_new "--template-label inválido"
+  fi
 
   # --- inventário do SHA: deny-list sobre TODOS os caminhos versionados ---
   local tree="$stage/tree"; mkdir -p "$tree"
@@ -792,6 +845,7 @@ cmd_new() {
   while IFS= read -r -d '' line; do
     mode="${line%% *}"; line="${line#* }"; type="${line%% *}"; line="${line#* }"
     obj="${line%%$'\t'*}"; path="${line#*$'\t'}"
+    if [[ $aluno -eq 1 ]] && aluno_drop "$path"; then dropped=$((dropped+1)); continue; fi
     if reason="$(deny_match "$path")"; then denied+=("$path: $reason"); continue; fi
     if exclude_match "$path"; then excluded=$((excluded+1)); continue; fi
     json_str_ok "$path" || die_new "caminho com caractere não suportado: $(printf '%q' "$path")"
@@ -860,12 +914,26 @@ cmd_new() {
   hits="$(secret_hits "$tree" | LC_ALL=C sort -u)"
   [[ -z "$hits" ]] || die_new "possível segredo no conteúdo exportado (arquivos; conteúdo não é impresso):"$'\n'"$hits"
 
+  # --- perfil aluno: política copiada (versionável), bootloader e estado limpo; entram no MANIFEST ---
+  if [[ $aluno -eq 1 ]]; then
+    local extra ex_new=() ex_paths=() x keep
+    mapfile -t extra < <(aluno_assemble "$tree" "$alunodir") || die_new "falha ao montar o perfil aluno"
+    for x in "${extra[@]}"; do ex_paths+=("${x#* }"); done
+    for e in "${exported[@]}"; do   # o que o template trouxe e o perfil substitui (ex.: docs/progresso.md) sai da lista
+      keep=1; for x in "${ex_paths[@]}"; do [[ "${e#* * }" == "$x" ]] && keep=0; done
+      [[ $keep -eq 1 ]] && ex_new+=("$e")
+    done
+    for x in "${extra[@]}"; do ex_new+=("${x%% *} aluno ${x#* }"); done
+    exported=("${ex_new[@]}")
+  fi
+
   # --- MANIFEST determinístico ---
   local repo_label origin
   if [[ $local_src -eq 1 ]]; then
     origin="$(sgit -C "$top" config --get remote.origin.url 2>/dev/null || true)"
     if [[ -n "$origin" ]]; then repo_label="$(sanitize_url "$origin")"; else repo_label="local:$(basename "$top")"; fi
   else repo_label="$(sanitize_url "$tpl")"; fi
+  [[ $aluno -eq 0 ]] || repo_label="$tlabel"   # o projeto do aluno não herda URL/dono do repositório do template
   json_str_ok "$repo_label" || repo_label="local"
   local mf="$tree/.template-manifest.json" first=1 h
   {
@@ -877,6 +945,7 @@ cmd_new() {
     printf '  "generated_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '  "manifest_source": "%s",\n' "$msource"
     printf '  "excluded_not_in_allowlist": %s,\n' "$skipped"
+    if [[ $aluno -eq 1 ]]; then printf '  "profile": "aluno",\n  "excluded_owner_state": %s,\n' "$dropped"; fi
     if [[ "$mkind" == json ]]; then
       printf '  "excluded_by_manifest": %s,\n' "$excluded"
       printf '  "product": {"slug": "%s", "name": "%s"},\n' "$slug" "$pname"
@@ -934,7 +1003,8 @@ Template-SHA: $sha" || die_new "commit inicial falhou"
   else
     echo "próximo passo: rode o setup do template (gera segredos locais)"
   fi
-  [[ $do_add -eq 1 ]] || echo "e depois: jarvis add $dest"
+  if [[ $aluno -eq 1 ]]; then echo "perfil aluno: política em .engineering/jarvis/ (cópia versionada). Abra o Claude Code nesta pasta (cd \"$dest\" && claude) e diga: Vamos começar"
+  elif [[ $do_add -eq 0 ]]; then echo "e depois: jarvis add $dest"; fi
 }
 
 # ---- profiles: listar e criar ----------------------------------------------
@@ -976,8 +1046,17 @@ cmd_profile() {
 # ---- up: sessão tmux por projeto, janela por CLI --------------------------
 cmd_up() {
   have tmux || die "tmux não encontrado"; need sha256sum
-  local name_or_path="${1:-}" cli="${2:-claude}"
-  [[ -n "$name_or_path" ]] || die "uso: jarvis up <nome|caminho> [claude|codex|gemini|agy]"
+  local name_or_path="" cli="" duplo=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --duplo) duplo=1; shift;;
+      -*) die "opção desconhecida: $1 (jarvis up <nome|caminho> [claude|codex|gemini|agy] [--duplo])";;
+      *) if [[ -z "$name_or_path" ]]; then name_or_path="$1"; elif [[ -z "$cli" ]]; then cli="$1"; else die "argumento extra: $1"; fi; shift;;
+    esac
+  done
+  [[ -n "$cli" ]] || cli=claude
+  [[ -n "$name_or_path" ]] || die "uso: jarvis up <nome|caminho> [claude|codex|gemini|agy] [--duplo]"
+  [[ $duplo -eq 0 || "$cli" == claude ]] || die "--duplo funciona só com o claude (Opus à esquerda, Sonnet à direita)"
   local path; path="$(resolve "$name_or_path")"
   local cmd; cmd="$(cli_command "$cli")"
   [[ -n "$cmd" ]] || die "CLI desconhecido: $cli (conhecidos: ${KNOWN_CLIS[*]})"
@@ -989,20 +1068,36 @@ cmd_up() {
   fi
   local sess; sess="$(session_name "$path")"
 
-  # uma sessão por projeto; uma janela por CLI dentro dela
-  tmux has-session -t "=$sess" 2>/dev/null || tmux new-session -d -s "$sess" -c "$path" -n shell
-  if ! tmux list-windows -t "=$sess" -F '#{window_name}' | grep -qx "$cli"; then
-    tmux new-window -t "=$sess:" -n "$cli" -c "$path" "$cmd"
+  # uma sessão por projeto; uma janela por CLI dentro dela (modo simples, o padrão)
+  tm has-session -t "=$sess" 2>/dev/null || tm new-session -d -s "$sess" -c "$path" -n shell
+  if [[ $duplo -eq 1 ]]; then
+    # modo duplo: UMA janela 'duplo' com 2 panes. Esquerda = Opus (condutor), direita = Sonnet (executor).
+    if ! tm list-windows -t "=$sess" -F '#{window_name}' | grep -qx duplo; then
+      local left right brief tmx=tmux
+      [[ -z "${JARVIS_TMUX_SOCKET:-}" ]] || tmx="tmux -L $JARVIS_TMUX_SOCKET"
+      left="$(tm new-window -P -F '#{pane_id}' -t "=$sess:" -n duplo -c "$path")"
+      right="$(tm split-window -h -P -F '#{pane_id}' -t "$left" -c "$path" "$cmd --model sonnet")"
+      brief="Você é o condutor (Opus) desta sessão dupla. O executor (Sonnet) roda no pane $right da sessão tmux $sess. Você planeja e revisa; o Sonnet executa. Para dar uma tarefa: $tmx send-keys -t $right -l '<tarefa>' && $tmx send-keys -t $right Enter. Para ler o andamento: $tmx capture-pane -p -t $right -S -80. Dê tarefas pequenas, uma por vez, e confira o resultado real antes de seguir. Siga as regras do projeto (CLAUDE.md). Se existir docs/progresso.md, comece dizendo a etapa e o próximo passo."
+      tm respawn-pane -k -t "$left" "$cmd --model opus $(printf '%q' "$brief")"
+      tm select-pane -t "$left"
+    fi
+    tm select-window -t "=$sess:duplo"
+    echo "sessão '$sess', janela 'duplo' pronta: Opus à esquerda (condutor), Sonnet à direita (executor) (projeto: $path)"
+  else
+    if ! tm list-windows -t "=$sess" -F '#{window_name}' | grep -qx "$cli"; then
+      tm new-window -t "=$sess:" -n "$cli" -c "$path" "$cmd"
+    fi
+    tm select-window -t "=$sess:$cli"
+    echo "sessão '$sess', janela '$cli' pronta (projeto: $path)"
   fi
-  tmux select-window -t "=$sess:$cli"
-  echo "sessão '$sess', janela '$cli' pronta (projeto: $path)"
-  if [[ -n "${TMUX:-}" ]]; then tmux switch-client -t "=$sess"; else tmux attach -t "=$sess"; fi
+  [[ -z "${JARVIS_NO_ATTACH:-}" ]] || return 0
+  if [[ -n "${TMUX:-}" ]]; then tm switch-client -t "=$sess"; else tm attach -t "=$sess"; fi
 }
 
 cmd_down() {
   have tmux || die "tmux não encontrado"; need sha256sum
   local p s; p="$(resolve "${1:?uso: jarvis down <nome|caminho>}")"; s="$(session_name "$p")"
-  if tmux kill-session -t "=$s" 2>/dev/null; then echo "sessão '$s' encerrada"; else echo "sessão '$s' não estava aberta"; fi
+  if tm kill-session -t "=$s" 2>/dev/null; then echo "sessão '$s' encerrada"; else echo "sessão '$s' não estava aberta"; fi
 }
 
 cmd_ls() {
@@ -1011,7 +1106,7 @@ cmd_ls() {
     if have column; then { echo "nome|caminho|perfil"; cat "$REG"; } | column -t -s'|'; else cat "$REG"; fi
   else echo "  (nenhum — use: jarvis add <caminho>)"; fi
   echo; echo "== sessões tmux vivas =="
-  tmux ls 2>/dev/null || echo "  (nenhuma)"
+  tm ls 2>/dev/null || echo "  (nenhuma)"
 }
 
 # ---- missions / session: retomada por OWNER + EXECUTOR com lease (regra de JARVIS_BOOT.md, STATE-FIRST) ----
