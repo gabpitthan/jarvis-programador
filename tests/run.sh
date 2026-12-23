@@ -894,6 +894,22 @@ t_G23_manifest_json_gera_com_nome_do_produto() {
   [[ -z "$(tgit -C "$o" status --porcelain)" ]] || fail_msg "árvore suja: $(tgit -C "$o" status --porcelain)" || return 1
   assert_grep "$T/out" "npm ci --ignore-scripts" && assert_grep "$T/out" "npm run setup"
 }
+t_G32_proximos_passos_citam_npm_run_local_so_se_o_template_tem() {
+  # sem os scripts no package.json: nenhuma menção (não acopla ao template)
+  make_template_json "$T/tpl"
+  run_j new "$T/o1" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  assert_grep "$T/out" "próximos passos" && assert_nogrep "$T/out" "npm run local" && assert_nogrep "$T/out" "admin:local" || return 1
+  # com `local`: cita; com `admin:local` também
+  printf '{\n  "name": "saas-base",\n  "description": "Base SaaS multi-tenant",\n  "scripts": {"local": "echo x", "admin:local": "echo y"}\n}\n' > "$T/tpl/package.json"
+  tgit -C "$T/tpl" commit -qam scripts
+  run_j new "$T/o2" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  assert_grep "$T/out" "npm run local" && assert_grep "$T/out" "npm run admin:local -- seu@email.com" || return 1
+  # só `local`: não promete admin:local
+  printf '{\n  "name": "saas-base",\n  "description": "Base SaaS multi-tenant",\n  "scripts": {"local": "echo x"}\n}\n' > "$T/tpl/package.json"
+  tgit -C "$T/tpl" commit -qam so-local
+  run_j new "$T/o3" --template "$T/tpl" --ref "$(tpl_sha "$T/tpl")" --no-add; assert_rc 0 || return 1
+  assert_grep "$T/out" "npm run local" && assert_nogrep "$T/out" "admin:local"
+}
 t_G24_placeholder_com_contagem_diferente_aborta() {
   make_template_json "$T/tpl"
   printf '# saas-base\n' >> "$T/tpl/README.md"; tgit -C "$T/tpl" commit -qam drift

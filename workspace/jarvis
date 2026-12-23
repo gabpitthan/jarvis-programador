@@ -1003,6 +1003,19 @@ Template-SHA: $sha" || die_new "commit inicial falhou"
   else
     echo "próximo passo: rode o setup do template (gera segredos locais)"
   fi
+  # atalhos de desenvolvimento: só se o package.json do projeto gerado declara os scripts (sem acoplar ao template)
+  local pkg_local
+  pkg_local="$(python3 -I -c 'import json,sys
+try:
+    s = json.load(open(sys.argv[1], encoding="utf-8")).get("scripts", {})
+except Exception:
+    s = {}
+print(" ".join(k for k in ("local", "admin:local") if isinstance(s, dict) and isinstance(s.get(k), str)))' "$dest/package.json" 2>/dev/null || true)"
+  case " $pkg_local " in *" local "*)
+    echo "para rodar no seu computador (conferir Node/Docker, criar o .env com segredos novos, subir os serviços e abrir o app):"
+    echo "  npm run local"
+    case " $pkg_local " in *" admin:local "*) echo "  npm run admin:local -- seu@email.com   # depois de criar a sua conta no app: vira administrador";; esac;;
+  esac
   if [[ $aluno -eq 1 ]]; then echo "perfil aluno: política em .engineering/jarvis/ (cópia versionada). Abra o Claude Code nesta pasta (cd \"$dest\" && claude) e diga: Vamos começar"
   elif [[ $do_add -eq 0 ]]; then echo "e depois: jarvis add $dest"; fi
 }
